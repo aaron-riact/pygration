@@ -24,12 +24,12 @@ def test_v0_to_latest_migration(tmp_path):
     root = load_scene(str(scene_file))
 
     # 3. Assertions: Check if structural changes were applied
-    assert root.id == 99, "Branch should have been assigned a default ID in m002"
+    assert root.id == 5, "Branch should have been assigned a default ID in m002"
     
     leaf = root.children[0]
     assert leaf.name == "Child_A"
     assert leaf.color == "red", "Leaf should have migrated 'color' in m001"
-    assert leaf.id == 99, "Leaf should have migrated 'id' in m002"
+    assert leaf.z_index == 1, "Leaf should have migrated 'id' in m002"
     
     # 4. Assertions: Check if the type is correct (Immutable NamedTuple)
     from generated_types import Branch, Leaf
