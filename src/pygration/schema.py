@@ -1,0 +1,153 @@
+"""Schema primitives and the migration DSL.
+
+The schema model is deliberately small. Migrations mutate a Schema through a
+SchemaEditor, and code generation or dynamic type building can replay that
+history to obtain the latest runtime types.
+"""
+
+from __future__ import annotations
+
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from typing import Any
+
+
+MISSING = object()
+
+
+@dataclass(slots=True)
+class FieldSpec:
+    """A single field definition in a generated type."""
+
+    name: str
+    annotation: Any
+    default: Any = MISSING
+
+    @property
+    def has_default(self) -> bool:
+        """Expose whether the field is required without leaking the sentinel."""
+
+        return self.default is not MISSING
+
+
+@dataclass(slots=True)
+class TypeSpec:
+    """A generated runtime type with a stable field order."""
+
+    name: str
+    fields: OrderedDict[str, FieldSpec] = field(default_factory=OrderedDict)
+
+    def copy(self) -> "TypeSpec":
+        """Copy the type so schema snapshots stay isolated across replays."""
+
+        return TypeSpec(
+            name=self.name,
+            fields=OrderedDict((field_name, FieldSpec(field.name, field.annotation, field.default)) for field_name, field in self.fields.items()),
+        )
+
+
+@dataclass(slots=True)
+class Schema:
+    """A full generated schema at a specific migration version."""
+
+    types: OrderedDict[str, TypeSpec] = field(default_factory=OrderedDict)
+
+    def copy(self) -> "Schema":
+        """Clone the schema so replay operations do not share mutable state."""
+
+        return Schema(types=OrderedDict((type_name, spec.copy()) for type_name, spec in self.types.items()))
+
+
+class SchemaError(ValueError):
+    """Raised when a migration attempts an invalid schema mutation."""
+
+
+class SchemaEditor:
+    """Small mutation DSL used by migration definitions.
+
+    The editor mirrors the intent of tools such as ActiveRecord migrations:
+    describe changes as operations instead of rewriting whole type definitions.
+    """
+
+    def __init__(self, schema: Schema):
+        self.schema = schema
+
+    def create_type(self, name: str) -> TypeSpec:
+        """Create a new runtime type and return it for follow-up mutations."""
+
+        if name in self.schema.types:
+            raise SchemaError(f"Type {name!r} already exists")
+        spec = TypeSpec(name=name)
+        self.schema.types[name] = spec
+        return spec
+
+    def delete_type(self, name: str) -> None:
+        """Remove a runtime type entirely."""
+
+        self._require_type(name)
+        del self.schema.types[name]
+
+    def rename_type(self, old_name: str, new_name: str) -> None:
+        """Rename a runtime type while preserving field order and metadata."""
+
+        if new_name in self.schema.types:
+            raise SchemaError(f"Type {new_name!r} already exists")
+        spec = self._require_type(old_name)
+        spec.name = new_name
+        renamed: OrderedDict[str, TypeSpec] = OrderedDict()
+        for type_name, candidate in self.schema.types.items():
+            renamed[new_name if type_name == old_name else type_name] = candidate
+        self.schema.types = renamed
+
+    def add_field(self, type_name: str, field_name: str, annotation: Any, *, default: Any = MISSING) -> FieldSpec:
+        """Add a field to an existing type."""
+
+        spec = self._require_type(type_name)
+        if field_name in spec.fields:
+            raise SchemaError(f"Field {field_name!r} already exists on {type_name!r}")
+        field = FieldSpec(name=field_name, annotation=annotation, default=default)
+        spec.fields[field_name] = field
+        return field
+
+    def remove_field(self, type_name: str, field_name: str) -> None:
+        """Remove a field from a generated type."""
+
+        spec = self._require_type(type_name)
+        self._require_field(spec, field_name)
+        del spec.fields[field_name]
+
+    def rename_field(self, type_name: str, old_name: str, new_name: str) -> None:
+        """Rename a field while preserving its order and definition."""
+
+        spec = self._require_type(type_name)
+        if new_name in spec.fields:
+            raise SchemaError(f"Field {new_name!r} already exists on {type_name!r}")
+        field = self._require_field(spec, old_name)
+        field.name = new_name
+        renamed: OrderedDict[str, FieldSpec] = OrderedDict()
+        for field_name, candidate in spec.fields.items():
+            renamed[new_name if field_name == old_name else field_name] = candidate
+        spec.fields = renamed
+
+    def alter_field(self, type_name: str, field_name: str, *, annotation: Any = MISSING, default: Any = MISSING) -> FieldSpec:
+        """Change an existing field definition in place."""
+
+        spec = self._require_type(type_name)
+        field = self._require_field(spec, field_name)
+        if annotation is not MISSING:
+            field.annotation = annotation
+        if default is not MISSING:
+            field.default = default
+        return field
+
+    def _require_type(self, name: str) -> TypeSpec:
+        try:
+            return self.schema.types[name]
+        except KeyError as error:
+            raise SchemaError(f"Type {name!r} does not exist") from error
+
+    def _require_field(self, spec: TypeSpec, field_name: str) -> FieldSpec:
+        try:
+            return spec.fields[field_name]
+        except KeyError as error:
+            raise SchemaError(f"Field {field_name!r} does not exist on {spec.name!r}") from error
