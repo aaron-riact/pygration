@@ -28,6 +28,9 @@ classifiers = [
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
 
+[project.scripts]
+pygration = "pygration.cli:main"
+
 [tool.setuptools]
 package-dir = {"" = "src"}
 
