@@ -1,263 +1,70 @@
-> i want a scenegraph storage mechanism with support for migrations
+# Migration Notes
 
+This repository originally started from a scenegraph-specific proof of concept. The design that survived into the publishable library is broader and simpler:
 
-When choosing a scenegraph storage mechanism with migration support, the best approach depends on whether you need a native graph database for complex traversals or a multi-model database to blend spatial and document data.
-## Top Graph Databases for Scenegraphs
-These systems are optimized for the highly connected nature of scenegraphs and offer structured ways to handle schema evolutions or versioned data.
+- migrations are defined against a schema DSL, not handwritten runtime classes
+- migrations operate on deserialized Python instances, not on a persistence format
+- consumers own their classes and serialization format
+- `pygration` supplies schema replay, in-memory migration orchestration, and type generation
 
-* [Neo4j](https://neo4j.com/): This is the industry standard for graph-first projects. It uses Neo4j-Migrations, a tool built on the Java driver that handles schema versioning across multiple versions (3.5 up to 5). It is ideal for knowledge graphs and deep traversals.
-* Memgraph: A high-performance, in-memory graph database. It provides a dedicated migration module that simplifies ingesting data from various sources, such as ServiceNow REST APIs or Kafka streams, and supports real-time updates for dynamic scene hierarchies.
-* ArangoDB: A multi-model database that combines graph, document, and key-value storage. It is useful if your scenegraph nodes require large, unstructured metadata (like JSON properties). It offers tools to assist in migrating data from other database systems and supports various import/export formats.
-* Azure Cosmos DB (Gremlin API): Best for lightweight graph needs within the Microsoft ecosystem. It features an automated indexing system and a migration strategy designed to avoid user downtime. [1, 2, 3, 4, 5, 6] 
+## Core design
 
-## Strategic Approaches for Migration Support
-Implementing migration support in a scenegraph context often requires more than just database-level table changes; it often involves managing the state versioning of the hierarchy itself.
+The library uses a normalized snapshot graph as the migration boundary.
 
-* Version-Tagged States: Developers can tag state objects or nodes with a version identifier at the time of persistence.
-* Lazy "Roll-Forward" Migration: Instead of migrating the entire database at once, older nodes can be updated to the latest schema version only when they are accessed by the application.
-* Lifecycle Hooks: Use interceptors or hooks during retrieval to implement custom migration logic before the scene data is handed off to the renderer.
-* Schema Change Detection: Use mechanisms that throw errors or warnings if a retrieved checkpoint's structure does not match the expected current schema. [7] 
+1. Consumer code adapts its own Python objects into a snapshot of typed nodes and references.
+2. The migration manager replays schema history and applies data migrations to that snapshot.
+3. The adapter reifies the migrated snapshot back into consumer-owned classes or generated classes.
 
-## Emerging Tools & Research
+That means YAML, JSON, pickle, database rows, or custom binary formats all sit outside the migration engine. They only need to load objects before migration and store objects after migration.
 
-* LangGraph.js: Recently proposed support for State Schema Versioning, which includes version tags and lazy online migrations specifically for graph-based states.
-* VulkanSceneGraph (VSG): Provides mechanisms like vsg::Object::clone and specialized visitors (FindDynamicObjects) to handle dynamic scene updates and versioning during runtime. [7, 8] 
+## Why not migrate raw storage payloads?
 
-Would you like to see a comparison table of these databases' specific migration features, or are you looking for a code-level example of how to implement a lazy migration hook?
+Migrating storage payloads bakes format details into the migration engine. That becomes a liability as soon as consumers want to switch from one serializer to another or support more than one serialization format.
 
-[1] [https://cambridge-intelligence.com](https://cambridge-intelligence.com/choosing-graph-database/)
-[2] [https://linkurious.com](https://linkurious.com/blog/choosing-the-best-graph-database/)
-[3] [https://www.linkedin.com](https://www.linkedin.com/in/chima-okechukwu-a9ba74156)
-[4] [https://memgraph.com](https://memgraph.com/docs/memgraph-lab/getting-started/data-migration)
-[5] [https://memgraph.com](https://memgraph.com/docs/data-migration#:~:text=ServiceNow.%20Memgraph%20supports%20the%20migration%20module%20from,into%20Memgraph%20for%20further%20analysis%20and%20visualization.)
-[6] [https://deasadiqbal.medium.com](https://deasadiqbal.medium.com/top-graph-databases-703caa688c90)
-[7] [https://github.com](https://github.com/langchain-ai/langgraphjs/issues/536)
-[8] [https://github.com](https://github.com/vsg-dev/VulkanSceneGraph/discussions/1095)
+Migrating normalized Python-level snapshots is more stable because it encodes domain structure rather than persistence details.
 
+## Schema DSL
 
-> i currently have a tree of python namedtuples (all have a .children list) (immutable), that gets serialised to yaml.  If i introduce new types, how to migrate existing scenes?
+The schema DSL is intentionally small and mutation-oriented. The important operations are:
 
+- `create_type(name)`
+- `delete_type(name)`
+- `rename_type(old_name, new_name)`
+- `add_field(type_name, field_name, annotation, default=...)`
+- `remove_field(type_name, field_name)`
+- `rename_field(type_name, old_name, new_name)`
+- `alter_field(type_name, field_name, annotation=..., default=...)`
 
-To migrate a tree of immutable namedtuples, you should perform transformations on the raw dictionary returned by the YAML loader before instantiating the new objects. Since namedtuples cannot be modified after creation, the "migration" happens while the data is still in a mutable state (as Python dictionaries). [1, 2, 3, 4] 
-## Recommended Migration Workflow
+This keeps migration history linear and readable in the same way Rails migrations are readable, while still generating current runtime classes from that recorded history.
 
-   1. Load to Raw Dict: Use yaml.safe_load() to get a plain dictionary representation of your tree.
-   2. Version Detection: Include a version field in your root node. If it's missing, assume "Version 1."
-   3. Recursive Transformation: Write a function that traverses the dictionary tree and applies "patch" functions based on the current version.
-   4. Reify Objects: After the dictionary structure matches your new namedtuple definitions, recursively instantiate the objects from the bottom up.
+## Complex migrations
 
-## Implementation Example
+Complex migrations that span multiple classes are expressed in `migrate_snapshot()`.
 
-import yamlfrom typing import NamedTuple, List, Any
-# Current V2 Typesclass Node(NamedTuple):
-    name: str
-    children: List[Any]
-    tag: str = "default"  # New field in V2
-def migrate_node(data: dict):
-    """Mutate the dictionary to match the current schema."""
-    # 1. Add new fields with default values if they are missing
-    if "tag" not in data:
-        data["tag"] = "legacy"
-        
-    # 2. Handle renamed types or fields
-    if "old_name" in data:
-        data["name"] = data.pop("old_name")
+Examples:
 
-    # 3. Recursively migrate children
-    if "children" in data:
-        for child in data["children"]:
-            migrate_node(child)
-def load_and_migrate(yaml_str: str):
-    # Load as mutable dicts first
-    raw_tree = yaml.safe_load(yaml_str)
-    
-    # Apply migration logic to the dicts
-    migrate_node(raw_tree)
-    
-    # Helper to convert dicts back to immutable namedtuples
-    def dict_to_node(d: dict) -> Node:
-        # Recursively convert children first
-        children = [dict_to_node(c) for c in d.get("children", [])]
-        return Node(name=d["name"], children=children, tag=d["tag"])
+- split one legacy node type into two new node types
+- move a field from one node to a related node
+- replace a scalar field with a structured child node
+- rename a type and fan data out across several fields
 
-    return dict_to_node(raw_tree)
+Because the migration sees a normalized graph instead of a serializer-specific blob, these transformations can stay focused on domain semantics.
 
-## Pro-Tips for Success
+## Generated runtime classes
 
-* Sequential Patching: If you are moving from V1 to V3, write separate functions (v1_to_v2, v2_to_v3) and run them in order. This keeps your logic clean as your scenegraph evolves.
-* Implicit Defaults: You can use the ._field_defaults attribute of namedtuples to automatically fill in missing keys from your dictionary before instantiation.
-* Validation: Consider using a library like Pydantic or marshmallow to handle the dictionary-to-object conversion; they have built-in support for default values and complex migrations. [1] 
+`pygration` can render or build current runtime classes from the replayed schema as either:
 
-Would you like a specific migration script template for handling deep structural changes, like splitting one node type into two?
+- frozen dataclasses
+- `NamedTuple` classes
 
-[1] [https://realpython.com](https://realpython.com/python-namedtuple/)
-[2] [https://www.interserver.net](https://www.interserver.net/tips/kb/updating-tuples-in-python-4-simple-techniques-you-should-know/)
-[3] [https://www.ics.uci.edu](https://www.ics.uci.edu/~kay/courses/31/namedtuples.html#:~:text=%5BThe%20reason%20is%20that%20namedtuples%20in%20Python,you%20can%20say%20L%5B3%5D%20=%2017%20.%5D)
-[4] [https://stackoverflow.com](https://stackoverflow.com/questions/24717753/serializing-namedtuples-via-pyyaml)
+The generated classes are an output of migration history, not a second source of truth that users must maintain by hand.
 
+## Current boundary
 
-> but then im essentially maintaining the definition of those namedtuples twice.  Once explicitly, and again in the migrations.  I'd like something like activerecord where the migrations also generate the types.  Im open to using an existing library
+The generic callback adapter supports arbitrary acyclic object graphs and preserves shared references. Reifying cyclic graphs would require a two-phase construction protocol and is left for a later revision.
 
+That boundary is deliberate. It keeps the first publishable version compact while still solving the practical migration problem the original proof of concept exposed.
 
-In Python, the closest equivalent to the ActiveRecord experience (where you define models and the migrations are generated for you) is using an Object-Relational Mapper (ORM) like SQLModel or SQLAlchemy combined with Alembic. [1, 2, 3, 4] 
-Since your data is currently a tree of namedtuples serialized to YAML, moving to a database-backed or schema-enforced system will eliminate the need to define types in two places. [4] 
-## 1. SQLModel & Alembic (The Modern "ActiveRecord" Way) [1] 
-SQLModel (built by the creator of FastAPI) combines Pydantic for validation and SQLAlchemy for database interaction. [2, 5] 
-
-* Single Definition: You define your tree nodes as Python classes. These classes serve as your data models, your YAML/JSON validation schema, and your database table definitions.
-* Auto-Migrations: When you add a field to your class, you run alembic revision --autogenerate. Alembic compares your Python code to the existing database and writes the migration script for you.
-* Tree Support: You can easily implement a parent-child relationship within a single Node class. [4, 5, 6, 7, 8] 
-
-## 2. Pydantic with "Migrating" Validators
-If you want to keep using YAML and avoid a database, Pydantic is the standard for managing schema evolution in Python. It doesn't "generate" the migration files, but it allows you to handle them inside the class definition. [1] 
-
-* Field Aliases/Defaults: You can handle renamed fields using Field(validation_alias="old_name") and new fields with default values directly in the class.
-* Root Validators: You can write a single @model_validator(mode="before") that checks a version key in the incoming YAML data and transforms the dictionary before the object is created.
-
-## 3. Record-Style Alternatives
-If you prefer a lightweight approach that feels like namedtuple but supports schema evolution:
-
-* Attr.s (with cattrs): A popular library for creating classes with minimal boilerplate. When paired with cattrs, you can define "structure hooks" that handle data migrations during deserialization.
-* Dacite: A small library specifically designed to convert dictionaries (from YAML/JSON) into data classes. It handles nested trees well and can be configured to ignore or remap old fields.
-
-## Comparison of Approaches
-
-| Feature [2, 4, 6, 9, 10] | SQLModel + Alembic | Pydantic (v2) | Attrs + Cattrs |
-|---|---|---|---|
-| Type Generation | Auto-generates migration scripts from classes | Single class defines schema and types | Single class defines schema and types |
-| Storage | Database (SQL) | YAML / JSON | YAML / JSON |
-| Migration Method | alembic upgrade | Validators during load | Hooks during load |
-| Best For | Large, persistent scenegraphs | Config files or small scenes | High-performance tree ops |
-
-Would you like to see a SQLModel implementation that handles the parent-child tree structure, or a Pydantic example that keeps your current YAML workflow?
-
-[1] [https://medium.com](https://medium.com/@franciscofrez/schema-migrations-a-practical-guide-to-evolving-your-database-without-pain-acecd1dbe6f6)
-[2] [https://www.amitavroy.com](https://www.amitavroy.com/articles/database-migrations-with-python-why-alembic-sqlmodel-is-the-perfect-combo)
-[3] [https://github.com](https://github.com/sqlalchemy/alembic/discussions/1403)
-[4] [https://alembic.sqlalchemy.org](https://alembic.sqlalchemy.org/en/latest/autogenerate.html)
-[5] [https://www.amitavroy.com](https://www.amitavroy.com/articles/database-migrations-with-python-why-alembic-sqlmodel-is-the-perfect-combo)
-[6] [https://medium.com](https://medium.com/@tejpal.abhyuday/alembic-database-migrations-the-complete-developers-guide-d3fc852a6a9e)
-[7] [https://stackoverflow.com](https://stackoverflow.com/questions/29690193/how-to-store-tree-structure-in-sql)
-[8] [https://www.esparkinfo.com](https://www.esparkinfo.com/qanda/python/tree-implementation-in-python)
-[9] [https://dev.to](https://dev.to/r_elena_mendez_escobar/simplify-database-migrations-using-python-with-alembic-4bhd#:~:text=%F0%9F%9F%A3%20What%20is%20Alembic?%20Alembic%20is%20a,the%20modifications%20and%20can%20be%20applied%20automatically.)
-[10] [https://medium.com](https://medium.com/@romina.elena.mendez.escobar/simplify-database-migrations-using-python-with-alembic-f8aa3df36449#:~:text=%F0%9F%9F%A3%20What%20is%20Alembic?%20Alembic%20is%20a,the%20modifications%20and%20can%20be%20applied%20automatically.)
-
-
-> i'd like to see a pydantic and attrs + cattrs example.  am i right in asserting that rails' activerecord generates the classes from the migrations?  also, what about complex migrations that span multiple classes?
-
-
-Actually, ActiveRecord works the opposite way: you write the migrations to define the database schema, and then the Ruby classes "metaprogram" themselves by inspecting the database at runtime. In Python, we generally prefer the Code-First approach (Class $\rightarrow$ Schema).
-Here is how you handle migrations and complex multi-node changes in both ecosystems.
-## 1. Pydantic (The "Validator" Approach)
-Pydantic is great because the migration logic lives inside the class. For "complex" migrations (like turning one node into two), you use a model_validator on the parent to intercept the children before they are built.
-
-from pydantic import BaseModel, Field, model_validatorfrom typing import List, Union, Optional
-class Leaf(BaseModel):
-    name: str
-    value: int = 0  # New field with default
-class Branch(BaseModel):
-    name: str
-    children: List[Union['Branch', Leaf]]
-
-    @model_validator(mode="before")
-    @classmethod
-    def migrate_complex_structure(cls, data):
-        # COMPLEX MIGRATION: 
-        # If a child named "OldCamera" exists, split it into "Lens" and "Body"
-        if "children" in data:
-            new_children = []
-            for child in data["children"]:
-                if child.get("name") == "OldCamera":
-                    new_children.append({"name": "Lens", "value": 10})
-                    new_children.append({"name": "Body", "value": 20})
-                else:
-                    new_children.append(child)
-            data["children"] = new_children
-        return data
-
-## 2. Attrs + Cattrs (The "Hook" Approach)
-attrs creates the classes, and cattrs handles the conversion. This is "cleaner" because the migration logic is decoupled from the data model itself.
-
-import attrsfrom cattrs import Converter
-
-@attrs.defineclass Node:
-    name: str
-    children: List["Node"] = attrs.Factory(list)
-converter = Converter()
-def migrate_v1_to_v2(data, type):
-    """A global 'pre-structure' hook for the converter."""
-    # Renaming a field across ALL nodes
-    if "label" in data:
-        data["name"] = data.pop("label")
-    return data
-# Register the migration hook to run before any 'Node' is created
-converter.register_structure_hook_func(
-    lambda t: t is Node, 
-    lambda data, type: converter.structure(migrate_v1_to_v2(data, type), Node)
-)
-# Usageraw_yaml_data = {"label": "Root", "children": [{"label": "Child1"}]}tree = converter.structure(raw_yaml_data, Node)
-
-## Handling Complex Migrations (Cross-Class)
-When a migration spans multiple types (e.g., "Move property X from Node A to Node B"), you have two choices:
-
-   1. The Registry Pattern: Maintain a MIGRATIONS = [v1_to_v2, v2_to_v3] list. Each function takes the entire raw dictionary (the whole tree) and performs a "Search and Replace" or "Tree Walk" before any classes are instantiated.
-   2. The "Ghost" Property: Keep the old field on the class but mark it as Deprecated. Use a property setter to move data to the new location during the load, then delete the old field in the next major version.
-
-Which feels more natural to you: keeping the migration logic inside the node classes (Pydantic style) or in a separate "loader" pipeline (Attrs style)?
-
-
-> can i keep my namedtuples with pydantic?
-
-Yes, you can keep your namedtuples, but with a significant catch: Pydantic cannot host migration logic inside a NamedTuple class. [1] 
-Pydantic supports NamedTuple as a field type for validation, but since namedtuple is an immutable, built-in Python type, it doesn't support the "decorators" (like @model_validator) that Pydantic uses to run migration logic. [1, 2, 3, 4, 5] 
-## How to use them together
-To get the "ActiveRecord" feel while keeping your namedtuples, you must use a Pydantic TypeAdapter or a wrapper model to act as the migration engine.
-## Option 1: The Wrapper (Recommended for Trees)
-You define your immutable NamedTuple for your application logic, but use a Pydantic BaseModel specifically to handle the "messy" loading and migration process.
-
-from typing import NamedTuple, List, Unionfrom pydantic import BaseModel, model_validator
-# 1. Your existing immutable typesclass Leaf(NamedTuple):
-    name: str
-    val: int
-class Branch(NamedTuple):
-    name: str
-    children: List[Union['Branch', Leaf]]
-# 2. The Migration Wrapperclass TreeLoader(BaseModel):
-    @model_validator(mode="before")
-    @classmethod
-    def migrate_logic(cls, data):
-        # Handle complex migrations here (e.g., renaming 'old_val' to 'val')
-        if "old_val" in data:
-            data["val"] = data.pop("old_val")
-        return data
-
-    def to_namedtuple(self):
-        # Custom logic to convert back to your NamedTuple tree
-        pass
-
-## Option 2: TypeAdapter (Pydantic V2) [6, 7] 
-In Pydantic V2, you can use a TypeAdapter to validate a raw NamedTuple directly. However, this will only check types; it won't apply migrations like renaming fields or splitting nodes unless you wrap it in a function. [2, 8, 9] 
-## Why this is a "half-measure"
-If you stay with namedtuples, you will still have to:
-
-* Define the schema twice: Once in the NamedTuple and again in the Pydantic migration logic.
-* Manual Re-instantiation: Pydantic will validate the data into a dictionary or its own model, and you'll have to write the code to turn that back into your nested NamedTuple tree. [10] 
-
-## The Better Alternative: Pydantic Dataclasses [11] 
-If you want to keep the "lightweight" feel of namedtuples but get the migration features, switch to Pydantic Dataclasses. [1, 6] 
-
-* Single Definition: You only define it once.
-* Built-in Migrations: They support @model_validator and @field_validator directly.
-* Immutability: Just set @pydantic_dataclass(frozen=True) to get the same immutable behavior as a namedtuple. [2, 12, 13] 
-
-Would you like to see a conversion script to turn your current namedtuple definitions into Pydantic dataclasses?
-
-[1] [https://www.reddit.com](https://www.reddit.com/r/Python/comments/16xnhim/what_problems_does_pydantic_solves_and_how_should/)
-[2] [https://docs.pydantic.dev](https://docs.pydantic.dev/2.0/usage/types/types_fields/)
-[3] [https://docs.pydantic.dev](https://docs.pydantic.dev/2.1/usage/types/types_fields/)
-[4] [https://github.com](https://github.com/pydantic/pydantic/issues/9895)
-[5] [https://hevalhazalkurt.medium.com](https://hevalhazalkurt.medium.com/dataclasses-vs-pydantic-vs-typeddict-vs-namedtuple-in-python-85b8c03402ad)
-[6] [https://mintlify.com](https://mintlify.com/pydantic/pydantic/guides/migration-guide)
 [7] [https://oneuptime.com](https://oneuptime.com/blog/post/2026-01-21-python-pydantic-v2-validation/view)
 [8] [https://docs.pydantic.dev](https://docs.pydantic.dev/2.9/migration/)
 [9] [https://github.com](https://github.com/pydantic/pydantic/issues/8155)

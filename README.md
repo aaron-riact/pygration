@@ -1,22 +1,108 @@
 # pygration
 
-`pygration` is a migration-first Python library for projects that want to evolve object models over time without coupling migrations to a storage format.
+`pygration` is a migration-first Python library for evolving Python object models without coupling migrations to a storage format.
 
-The library treats migrations as operations over a Python-level document graph. Consumers provide adapters that map their own classes into that graph and back again. That keeps the migration engine independent from YAML, JSON, databases, namedtuples, dataclasses, or any other persistence choice.
+The library works in three layers:
 
-## Status
+1. Migrations mutate a small schema DSL with operations such as `create_type`, `add_field`, and `rename_field`.
+2. Adapters normalize consumer-owned Python instances into an in-memory snapshot graph made of typed nodes and references.
+3. The migration manager replays schema history, migrates normalized snapshots, and renders or builds runtime classes from the resulting schema.
 
-This repository started as a proof of concept around namedtuple scene graphs. It is being refactored into a publishable library with:
+That design keeps the migration engine focused on deserialized Python instances rather than YAML, JSON, SQL, or any other persistence mechanism.
 
-- schema mutations expressed as Python migrations
-- code generation for runtime classes
-- object migrations over deserialized Python instances
-- adapter hooks for arbitrary consumer-owned classes
+## Why this exists
+
+The original proof of concept in this repository focused on immutable namedtuple scene graphs loaded from YAML. The reusable part of that idea was not YAML and not namedtuples. It was the workflow:
+
+- create a new migration
+- express schema changes as a sequence of mutations
+- migrate old object graphs forward
+- generate current runtime classes from the recorded history
+
+`pygration` generalizes that workflow for any consumer-owned Python classes that can be adapted into a normalized graph.
+
+## Quick start
+
+Create a migration stub:
+
+```bash
+pygration new "create scene types" --directory migrations
+```
+
+Implement the migration:
+
+```python
+from pygration import Migration, SchemaEditor
+
+
+class Migration(Migration):
+	revision = "001"
+	description = "create scene types"
+
+	def apply(self, editor: SchemaEditor) -> None:
+		editor.create_type("Leaf")
+		editor.add_field("Leaf", "name", "str")
+		editor.create_type("Branch")
+		editor.add_field("Branch", "name", "str")
+		editor.add_field("Branch", "children", "list[Branch | Leaf]", default=[])
+```
+
+Render generated runtime classes from the migration history:
+
+```bash
+pygration render --directory migrations --output generated_types.py --style namedtuple
+```
+
+Migrate existing Python instances by adapting them into a snapshot graph:
+
+```python
+from collections import namedtuple
+
+from pygration import CallbackAdapter, MigrationManager, load_migrations
+
+Leaf = namedtuple("Leaf", ["name"])
+Branch = namedtuple("Branch", ["name", "children"])
+
+adapter = CallbackAdapter(
+	is_node=lambda value: isinstance(value, Leaf | Branch),
+	get_type_name=lambda value: type(value).__name__,
+	get_fields=lambda value: value._asdict(),
+	construct=lambda type_name, fields, types: types[type_name](**fields),
+)
+
+manager = MigrationManager(load_migrations("examples/scene_migrations"))
+legacy_scene = Branch(name="root", children=[Leaf(name="leaf-a")])
+
+snapshot = adapter.export(legacy_scene, version=1)
+migrated = manager.migrate_snapshot(snapshot)
+types = manager.build_types(style="namedtuple")
+current_scene = adapter.build(migrated, types=types)
+```
+
+See [examples/namedtuple_workflow.py](examples/namedtuple_workflow.py) for a complete runnable example.
+
+## Library surface
+
+- `Migration`: base class for schema and snapshot migrations
+- `SchemaEditor`: ActiveRecord-style mutation DSL for types and fields
+- `MigrationManager`: schema replay, snapshot migration, and type generation
+- `CallbackAdapter`: generic bridge for consumer-owned classes
+- `load_migrations` and `scaffold_migration`: filesystem workflow helpers
+
+## Current constraints
+
+- The built-in `CallbackAdapter` supports arbitrary acyclic object graphs and preserves shared references.
+- Cyclic object graph reification is intentionally out of scope for the first publishable version because it requires a two-phase construction protocol.
+- Generated runtime classes are available as frozen dataclasses or `NamedTuple` classes.
 
 ## Development
 
-Create or reuse a virtual environment, then run:
+Install dev dependencies and run the test suite:
 
 ```bash
+python -m pip install -e .[dev]
 pytest -q
 ```
+
+The canonical migration example lives in [examples/scene_migrations](examples/scene_migrations).
+
