@@ -72,6 +72,35 @@ def test_manager_renders_namedtuple_source():
     assert "color: str = 'white'" in source
 
 
+class CreateJointHierarchy(Migration):
+    revision = "003"
+    description = "Introduce a Joint base type and a DrawerJoint subtype"
+
+    def apply(self, editor: SchemaEditor) -> None:
+        editor.create_type("Joint")
+        editor.add_field("Joint", "locked_at", "float", default=0.0)
+        editor.create_type("DrawerJoint", base="Joint")
+        editor.add_field("DrawerJoint", "type", "str", default="prismatic")
+
+
+def test_manager_builds_real_inheritance_for_dataclass_style():
+    manager = MigrationManager([CreateJointHierarchy()])
+    types = manager.build_types(style="dataclass")
+
+    drawer_joint = types["DrawerJoint"](locked_at=0.5, type="revolute")
+    assert isinstance(drawer_joint, types["Joint"])
+    assert drawer_joint.locked_at == 0.5
+    assert drawer_joint.type == "revolute"
+
+
+def test_manager_flattens_inheritance_for_namedtuple_style():
+    manager = MigrationManager([CreateJointHierarchy()])
+    source = manager.render_types(style="namedtuple")
+
+    assert "class DrawerJoint(NamedTuple):" in source
+    assert "locked_at: float = 0.0" in source.split("class DrawerJoint(NamedTuple):")[1]
+
+
 def test_manager_rejects_invalid_version_ranges():
     manager = MigrationManager([CreateSceneTypes()])
 

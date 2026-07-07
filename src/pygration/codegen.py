@@ -28,17 +28,24 @@ def render_module(schema: Schema, *, style: str = "dataclass") -> str:
 
     for type_spec in schema.types.values():
         if style == "dataclass":
+            # Real inheritance: only this type's own fields are emitted, and the
+            # base class (already rendered earlier, since bases must exist before
+            # their subclasses can be created) supplies the rest at runtime.
             lines.append("@dataclass(slots=True, frozen=True)")
-            lines.append(f"class {type_spec.name}:")
+            lines.append(f"class {type_spec.name}({type_spec.base or 'object'}):")
+            fields_to_render = type_spec.fields
         else:
+            # typing.NamedTuple cannot inherit additional fields from a base, so
+            # namedtuple output is always flattened to the effective field set.
             lines.append(f"class {type_spec.name}(NamedTuple):")
+            fields_to_render = schema.effective_fields(type_spec.name)
 
-        if not type_spec.fields:
+        if not fields_to_render:
             lines.append("    pass")
             lines.append("")
             continue
 
-        for field_spec in type_spec.fields.values():
+        for field_spec in fields_to_render.values():
             annotation = render_annotation(field_spec.annotation)
             if field_spec.default is MISSING:
                 lines.append(f"    {field_spec.name}: {annotation}")
