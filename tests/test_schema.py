@@ -59,6 +59,31 @@ def test_create_type_rejects_missing_base():
         raise AssertionError("Expected SchemaError for a missing base type")
 
 
+def test_delete_type_rejects_types_with_dependents():
+    schema = Schema()
+    editor = SchemaEditor(schema)
+    editor.create_type("Joint")
+    editor.create_type("DrawerJoint", base="Joint")
+
+    try:
+        editor.delete_type("Joint")
+    except SchemaError as error:
+        assert "DrawerJoint" in str(error)
+    else:
+        raise AssertionError("Expected SchemaError when deleting a type with dependents")
+
+
+def test_rename_type_updates_subclass_base_references():
+    schema = Schema()
+    editor = SchemaEditor(schema)
+    editor.create_type("Joint")
+    editor.create_type("DrawerJoint", base="Joint")
+
+    editor.rename_type("Joint", "MovableJoint")
+
+    assert schema.types["DrawerJoint"].base == "MovableJoint"
+
+
 def test_schema_editor_rejects_invalid_operations():
     schema = Schema()
     editor = SchemaEditor(schema)

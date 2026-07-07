@@ -128,10 +128,13 @@ class SchemaEditor:
         """Remove a runtime type entirely."""
 
         self._require_type(name)
+        dependents = [candidate.name for candidate in self.schema.types.values() if candidate.base == name]
+        if dependents:
+            raise SchemaError(f"Cannot delete type {name!r}: {', '.join(dependents)} extend it")
         del self.schema.types[name]
 
     def rename_type(self, old_name: str, new_name: str) -> None:
-        """Rename a runtime type while preserving field order and metadata."""
+        """Rename a runtime type while preserving field order, metadata, and any subclasses' base references."""
 
         if new_name in self.schema.types:
             raise SchemaError(f"Type {new_name!r} already exists")
@@ -139,6 +142,8 @@ class SchemaEditor:
         spec.name = new_name
         renamed: OrderedDict[str, TypeSpec] = OrderedDict()
         for type_name, candidate in self.schema.types.items():
+            if candidate.base == old_name:
+                candidate.base = new_name
             renamed[new_name if type_name == old_name else type_name] = candidate
         self.schema.types = renamed
 
