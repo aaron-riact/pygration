@@ -18,6 +18,61 @@ def test_schema_editor_tracks_ordered_mutations():
     assert leaf.fields["fill"].default == "red"
 
 
+def test_add_field_stores_opaque_args_and_kwargs():
+    schema = Schema()
+    editor = SchemaEditor(schema)
+    editor.create_type("ManualWorkholding")
+
+    field = editor.add_field(
+        "ManualWorkholding", "max_torque", float, "Typed(float)", "Range(0.0, 100000.0)",
+        default=40.0, label="Max Torque [Nm]", description="The maximal torque the workholding can take.",
+    )
+
+    assert field.default == 40.0
+    assert field.args == ("Typed(float)", "Range(0.0, 100000.0)")
+    assert field.kwargs == {"label": "Max Torque [Nm]", "description": "The maximal torque the workholding can take."}
+
+
+def test_create_type_stores_opaque_args_and_kwargs():
+    schema = Schema()
+    editor = SchemaEditor(schema)
+
+    type_spec = editor.create_type("ManualWorkholding", label="Manual Workholding")
+
+    assert type_spec.args == ()
+    assert type_spec.kwargs == {"label": "Manual Workholding"}
+
+
+def test_alter_field_replaces_args_and_kwargs_only_when_given():
+    schema = Schema()
+    editor = SchemaEditor(schema)
+    editor.create_type("ManualWorkholding")
+    editor.add_field("ManualWorkholding", "max_torque", float, "old-constraint", default=40.0, label="old label")
+
+    editor.alter_field("ManualWorkholding", "max_torque", default=50.0)
+    unchanged = schema.types["ManualWorkholding"].fields["max_torque"]
+    assert unchanged.default == 50.0
+    assert unchanged.args == ("old-constraint",)
+    assert unchanged.kwargs == {"label": "old label"}
+
+    editor.alter_field("ManualWorkholding", "max_torque", "new-constraint", label="new label")
+    changed = schema.types["ManualWorkholding"].fields["max_torque"]
+    assert changed.args == ("new-constraint",)
+    assert changed.kwargs == {"label": "new label"}
+
+
+def test_schema_copy_isolates_kwargs_dicts():
+    schema = Schema()
+    editor = SchemaEditor(schema)
+    editor.create_type("Leaf")
+    editor.add_field("Leaf", "color", str, default="white", label="Color")
+
+    copied = schema.copy()
+    copied.types["Leaf"].fields["color"].kwargs["label"] = "Mutated"
+
+    assert schema.types["Leaf"].fields["color"].kwargs["label"] == "Color"
+
+
 def test_effective_fields_resolves_base_chain_root_first():
     schema = Schema()
     editor = SchemaEditor(schema)

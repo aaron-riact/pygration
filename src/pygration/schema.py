@@ -17,11 +17,21 @@ MISSING = object()
 
 @dataclass(slots=True)
 class FieldSpec:
-    """A single field definition in a generated type."""
+    """A single field definition in a generated type.
+
+    ``args``/``kwargs`` are opaque passthrough: pygration never interprets
+    them, it only stores and replays them. A consumer-owned renderer decides
+    what they mean (e.g. constraint objects and a label/description to hand
+    to some target-specific "make me a field" function) -- see
+    ``Schema.effective_fields`` and the renderer pattern in
+    ``examples/``/``tests/test_renderer_pattern.py``.
+    """
 
     name: str
     annotation: Any
     default: Any = MISSING
+    args: tuple[Any, ...] = ()
+    kwargs: dict[str, Any] = field(default_factory=dict)
 
     @property
     def has_default(self) -> bool:
@@ -36,20 +46,28 @@ class TypeSpec:
 
     ``base`` names another type in the same schema this type inherits from.
     ``fields`` holds only the fields declared directly on this type — inherited
-    fields are resolved on demand via ``Schema.effective_fields``.
+    fields are resolved on demand via ``Schema.effective_fields``. ``args``/
+    ``kwargs`` are opaque passthrough, same as on ``FieldSpec``.
     """
 
     name: str
     fields: OrderedDict[str, FieldSpec] = field(default_factory=OrderedDict)
     base: str | None = None
+    args: tuple[Any, ...] = ()
+    kwargs: dict[str, Any] = field(default_factory=dict)
 
     def copy(self) -> "TypeSpec":
         """Copy the type so schema snapshots stay isolated across replays."""
 
         return TypeSpec(
             name=self.name,
-            fields=OrderedDict((field_name, FieldSpec(field.name, field.annotation, field.default)) for field_name, field in self.fields.items()),
+            fields=OrderedDict(
+                (field_name, FieldSpec(field.name, field.annotation, field.default, field.args, dict(field.kwargs)))
+                for field_name, field in self.fields.items()
+            ),
             base=self.base,
+            args=self.args,
+            kwargs=dict(self.kwargs),
         )
 
 
@@ -109,18 +127,20 @@ class SchemaEditor:
     def __init__(self, schema: Schema):
         self.schema = schema
 
-    def create_type(self, name: str, base: str | None = None) -> TypeSpec:
+    def create_type(self, name: str, base: str | None = None, *args: Any, **kwargs: Any) -> TypeSpec:
         """Create a new runtime type and return it for follow-up mutations.
 
         ``base`` must already exist in the schema; a type's ancestors are
         always created before it, so base chains can never contain a cycle.
+        Trailing ``*args``/``**kwargs`` are stored verbatim on the TypeSpec
+        for a renderer to interpret -- see ``FieldSpec``'s docstring.
         """
 
         if name in self.schema.types:
             raise SchemaError(f"Type {name!r} already exists")
         if base is not None:
             self._require_type(base)
-        spec = TypeSpec(name=name, base=base)
+        spec = TypeSpec(name=name, base=base, args=args, kwargs=kwargs)
         self.schema.types[name] = spec
         return spec
 
@@ -147,13 +167,17 @@ class SchemaEditor:
             renamed[new_name if type_name == old_name else type_name] = candidate
         self.schema.types = renamed
 
-    def add_field(self, type_name: str, field_name: str, annotation: Any, *, default: Any = MISSING) -> FieldSpec:
-        """Add a field to an existing type."""
+    def add_field(self, type_name: str, field_name: str, annotation: Any, *args: Any, default: Any = MISSING, **kwargs: Any) -> FieldSpec:
+        """Add a field to an existing type.
+
+        Trailing ``*args``/``**kwargs`` are stored verbatim on the FieldSpec
+        for a renderer to interpret -- see ``FieldSpec``'s docstring.
+        """
 
         spec = self._require_type(type_name)
         if field_name in spec.fields:
             raise SchemaError(f"Field {field_name!r} already exists on {type_name!r}")
-        field = FieldSpec(name=field_name, annotation=annotation, default=default)
+        field = FieldSpec(name=field_name, annotation=annotation, default=default, args=args, kwargs=kwargs)
         spec.fields[field_name] = field
         return field
 
@@ -177,8 +201,12 @@ class SchemaEditor:
             renamed[new_name if field_name == old_name else field_name] = candidate
         spec.fields = renamed
 
-    def alter_field(self, type_name: str, field_name: str, *, annotation: Any = MISSING, default: Any = MISSING) -> FieldSpec:
-        """Change an existing field definition in place."""
+    def alter_field(self, type_name: str, field_name: str, *args: Any, annotation: Any = MISSING, default: Any = MISSING, **kwargs: Any) -> FieldSpec:
+        """Change an existing field definition in place.
+
+        Passing any ``*args``/``**kwargs`` replaces the field's stored
+        passthrough entirely; passing none leaves it untouched.
+        """
 
         spec = self._require_type(type_name)
         field = self._require_field(spec, field_name)
@@ -186,6 +214,10 @@ class SchemaEditor:
             field.annotation = annotation
         if default is not MISSING:
             field.default = default
+        if args:
+            field.args = args
+        if kwargs:
+            field.kwargs = kwargs
         return field
 
     def _require_type(self, name: str) -> TypeSpec:
