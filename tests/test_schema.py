@@ -18,6 +18,47 @@ def test_schema_editor_tracks_ordered_mutations():
     assert leaf.fields["fill"].default == "red"
 
 
+def test_effective_fields_resolves_base_chain_root_first():
+    schema = Schema()
+    editor = SchemaEditor(schema)
+
+    editor.create_type("Physical")
+    editor.add_field("Physical", "label", "str", default="")
+    editor.create_type("Joint", base="Physical")
+    editor.add_field("Joint", "locked_at", "float", default=0.0)
+    editor.create_type("DrawerJoint", base="Joint")
+    editor.add_field("DrawerJoint", "type", "str", default="prismatic")
+
+    resolved = schema.effective_fields("DrawerJoint")
+    assert list(resolved) == ["label", "locked_at", "type"]
+
+
+def test_effective_fields_lets_subclass_override_default_in_place():
+    schema = Schema()
+    editor = SchemaEditor(schema)
+
+    editor.create_type("Joint")
+    editor.add_field("Joint", "locked_at", "float", default=0.0)
+    editor.create_type("DrawerJoint", base="Joint")
+    editor.add_field("DrawerJoint", "locked_at", "float", default=1.0)
+
+    resolved = schema.effective_fields("DrawerJoint")
+    assert list(resolved) == ["locked_at"]
+    assert resolved["locked_at"].default == 1.0
+
+
+def test_create_type_rejects_missing_base():
+    schema = Schema()
+    editor = SchemaEditor(schema)
+
+    try:
+        editor.create_type("DrawerJoint", base="Joint")
+    except SchemaError as error:
+        assert "does not exist" in str(error)
+    else:
+        raise AssertionError("Expected SchemaError for a missing base type")
+
+
 def test_schema_editor_rejects_invalid_operations():
     schema = Schema()
     editor = SchemaEditor(schema)

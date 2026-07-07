@@ -32,10 +32,16 @@ class FieldSpec:
 
 @dataclass(slots=True)
 class TypeSpec:
-    """A generated runtime type with a stable field order."""
+    """A generated runtime type with a stable field order.
+
+    ``base`` names another type in the same schema this type inherits from.
+    ``fields`` holds only the fields declared directly on this type — inherited
+    fields are resolved on demand via ``Schema.effective_fields``.
+    """
 
     name: str
     fields: OrderedDict[str, FieldSpec] = field(default_factory=OrderedDict)
+    base: str | None = None
 
     def copy(self) -> "TypeSpec":
         """Copy the type so schema snapshots stay isolated across replays."""
@@ -43,6 +49,7 @@ class TypeSpec:
         return TypeSpec(
             name=self.name,
             fields=OrderedDict((field_name, FieldSpec(field.name, field.annotation, field.default)) for field_name, field in self.fields.items()),
+            base=self.base,
         )
 
 
@@ -56,6 +63,36 @@ class Schema:
         """Clone the schema so replay operations do not share mutable state."""
 
         return Schema(types=OrderedDict((type_name, spec.copy()) for type_name, spec in self.types.items()))
+
+    def effective_fields(self, type_name: str) -> "OrderedDict[str, FieldSpec]":
+        """Resolve a type's fields by walking its base chain, root ancestor first.
+
+        A subclass's own fields are layered on top of its ancestors', so
+        redeclaring a field name overrides the inherited definition in place
+        without disturbing its position in the field order.
+        """
+
+        chain: list[TypeSpec] = []
+        seen: set[str] = set()
+        current: str | None = type_name
+        while current is not None:
+            if current in seen:
+                raise SchemaError(f"Cycle detected in base chain for type {type_name!r}")
+            seen.add(current)
+            spec = self._require_type(current)
+            chain.append(spec)
+            current = spec.base
+
+        resolved: OrderedDict[str, FieldSpec] = OrderedDict()
+        for spec in reversed(chain):
+            resolved.update(spec.fields)
+        return resolved
+
+    def _require_type(self, name: str) -> TypeSpec:
+        try:
+            return self.types[name]
+        except KeyError as error:
+            raise SchemaError(f"Type {name!r} does not exist") from error
 
 
 class SchemaError(ValueError):
@@ -72,12 +109,18 @@ class SchemaEditor:
     def __init__(self, schema: Schema):
         self.schema = schema
 
-    def create_type(self, name: str) -> TypeSpec:
-        """Create a new runtime type and return it for follow-up mutations."""
+    def create_type(self, name: str, base: str | None = None) -> TypeSpec:
+        """Create a new runtime type and return it for follow-up mutations.
+
+        ``base`` must already exist in the schema; a type's ancestors are
+        always created before it, so base chains can never contain a cycle.
+        """
 
         if name in self.schema.types:
             raise SchemaError(f"Type {name!r} already exists")
-        spec = TypeSpec(name=name)
+        if base is not None:
+            self._require_type(base)
+        spec = TypeSpec(name=name, base=base)
         self.schema.types[name] = spec
         return spec
 
@@ -141,10 +184,7 @@ class SchemaEditor:
         return field
 
     def _require_type(self, name: str) -> TypeSpec:
-        try:
-            return self.schema.types[name]
-        except KeyError as error:
-            raise SchemaError(f"Type {name!r} does not exist") from error
+        return self.schema._require_type(name)
 
     def _require_field(self, spec: TypeSpec, field_name: str) -> FieldSpec:
         try:
