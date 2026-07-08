@@ -102,16 +102,44 @@ def test_effective_fields_lets_subclass_override_default_in_place():
     assert resolved["locked_at"].default == 1.0
 
 
-def test_create_type_rejects_missing_base():
+def test_create_type_allows_an_unmodeled_external_base():
+    """A schema may deliberately describe only a slice of a larger type
+    system -- e.g. one class family whose real ancestor lives outside
+    pygration entirely, defined by some other system. That base is opaque
+    passthrough, same as everything else in ``args``/``kwargs``.
+    """
     schema = Schema()
     editor = SchemaEditor(schema)
 
+    editor.create_type("DrawerJoint", base="Joint")
+
+    assert schema.types["DrawerJoint"].base == "Joint"
+    assert "Joint" not in schema.types
+
+
+def test_effective_fields_stops_at_an_unmodeled_external_base():
+    schema = Schema()
+    editor = SchemaEditor(schema)
+    editor.create_type("DrawerJoint", base="Joint")
+    editor.add_field("DrawerJoint", "locked_at", float, default=0.0)
+
+    resolved = schema.effective_fields("DrawerJoint")
+
+    assert list(resolved) == ["locked_at"]
+
+
+def test_effective_fields_still_detects_cycles_among_modeled_types():
+    schema = Schema()
+    editor = SchemaEditor(schema)
+    editor.create_type("A", base="B")
+    editor.create_type("B", base="A")
+
     try:
-        editor.create_type("DrawerJoint", base="Joint")
+        schema.effective_fields("A")
     except SchemaError as error:
-        assert "does not exist" in str(error)
+        assert "Cycle detected" in str(error)
     else:
-        raise AssertionError("Expected SchemaError for a missing base type")
+        raise AssertionError("Expected SchemaError for a cycle among modeled types")
 
 
 def test_delete_type_rejects_types_with_dependents():

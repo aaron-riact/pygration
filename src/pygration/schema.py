@@ -87,17 +87,19 @@ class Schema:
 
         A subclass's own fields are layered on top of its ancestors', so
         redeclaring a field name overrides the inherited definition in place
-        without disturbing its position in the field order.
+        without disturbing its position in the field order. The walk stops
+        (without error) at a base name this schema doesn't model -- see
+        ``SchemaEditor.create_type``'s docstring on external bases.
         """
 
-        chain: list[TypeSpec] = []
-        seen: set[str] = set()
-        current: str | None = type_name
-        while current is not None:
+        chain: list[TypeSpec] = [self._require_type(type_name)]
+        seen: set[str] = {type_name}
+        current = chain[0].base
+        while current is not None and current in self.types:
             if current in seen:
                 raise SchemaError(f"Cycle detected in base chain for type {type_name!r}")
             seen.add(current)
-            spec = self._require_type(current)
+            spec = self.types[current]
             chain.append(spec)
             current = spec.base
 
@@ -130,16 +132,24 @@ class SchemaEditor:
     def create_type(self, name: str, base: str | None = None, *args: Any, **kwargs: Any) -> TypeSpec:
         """Create a new runtime type and return it for follow-up mutations.
 
-        ``base`` must already exist in the schema; a type's ancestors are
-        always created before it, so base chains can never contain a cycle.
-        Trailing ``*args``/``**kwargs`` are stored verbatim on the TypeSpec
-        for a renderer to interpret -- see ``FieldSpec``'s docstring.
+        ``base`` does not have to be modeled in this schema -- a schema may
+        deliberately describe only a slice of a larger type system (e.g. one
+        family of classes whose real ancestor is defined elsewhere, outside
+        pygration entirely). An unmodeled base is not validated at all: it's
+        opaque to pygration, passed straight through for a renderer to
+        resolve however its target system does. ``Schema.effective_fields``
+        stops walking at the first base name this schema doesn't contain,
+        rather than erroring.
+
+        This does trade away eager, create-time cycle rejection for bases
+        that *are* modeled (previously guaranteed since a base had to exist
+        before its subtype could reference it) -- a cycle among modeled
+        types is now only caught lazily, the first time effective_fields
+        walks it.
         """
 
         if name in self.schema.types:
             raise SchemaError(f"Type {name!r} already exists")
-        if base is not None:
-            self._require_type(base)
         spec = TypeSpec(name=name, base=base, args=args, kwargs=kwargs)
         self.schema.types[name] = spec
         return spec
