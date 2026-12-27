@@ -2,6 +2,7 @@
 
 from pygration.adapters import CallbackAdapter
 from pygration.codegen import build_types, render_module
+from pygration.history import VersionError
 from pygration.loader import load_migrations, scaffold_migration
 from pygration.manager import MigrationManager
 from pygration.migration import Migration
@@ -24,6 +25,7 @@ __all__ = [
 	"Snapshot",
 	"TypeSpec",
 	"ValidationError",
+	"VersionError",
 	"__version__",
 	"build_types",
 	"load_migrations",

@@ -2,45 +2,37 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Iterable
 
 from pygration.codegen import build_types, render_module
+from pygration.history import History, VersionError
 from pygration.migration import Migration
-from pygration.model import Snapshot
+from pygration.model import Snapshot, Version
 from pygration.schema import Schema
 
-
-class VersionError(ValueError):
-    """Raised when a requested migration range is invalid."""
+__all__ = ["MigrationManager", "VersionError"]
 
 
-@dataclass(slots=True)
 class MigrationManager:
     """Replay migration history to derive schemas and migrate snapshots."""
-
-    migrations: list[Migration]
-    base_schema: Schema = field(default_factory=Schema)
 
     def __init__(self, migrations: list[Migration], base_schema: Schema | None = None):
         self.migrations = list(migrations)
         self.base_schema = base_schema.copy() if base_schema else Schema()
+        self.history = History(self.migrations)
 
     @property
-    def current_version(self) -> int:
-        """Return the latest known schema version."""
+    def current_version(self) -> Version:
+        """Return the latest revision name, or 0 if there are no migrations."""
 
-        return len(self.migrations)
+        return self.history.head
 
-    def schema_at(self, version: int | None = None) -> Schema:
+    def schema_at(self, version: Version | None = None) -> Schema:
         """Replay schema mutations through the requested version."""
 
-        target_version = self._resolve_version(version)
-        schema = self.base_schema.copy()
-        for migration in self.migrations[:target_version]:
-            migration.run(schema)
-        return schema
+        return self._replay(self.history.through(self.history.resolve(version)))
 
-    def migrate_snapshot(self, snapshot: Snapshot, *, to_version: int | None = None, validate: bool = True) -> Snapshot:
+    def migrate_snapshot(self, snapshot: Snapshot, *, to_version: Version | None = None, validate: bool = True) -> Snapshot:
         """Apply data migrations from the snapshot version up to the target.
 
         The snapshot is checked against the schema before the first migration
@@ -48,36 +40,41 @@ class MigrationManager:
         Pass ``validate=False`` for data that the schema describes only partly.
         """
 
-        target_version = self._resolve_version(to_version)
-        if snapshot.version > target_version:
-            raise VersionError(
-                f"Snapshot version {snapshot.version} is newer than target version {target_version}"
-            )
+        start, target = self.history.resolve(snapshot.version), self.history.resolve(to_version)
+        applied, pending = self.history.through(start), self.history.between(start, target)
+        self._check_order(applied + pending, target)
 
         current = snapshot.copy()
-        schema = self.schema_at(current.version)
+        current.version = start
+        schema = self._replay(applied)
         if validate:
-            schema.validate(current, context=f"Snapshot does not match version {current.version}:")
-        for index in range(current.version, target_version):
-            migration = self.migrations[index]
+            schema.validate(current, context=f"Snapshot does not match version {start!r}:")
+        for migration in pending:
             current = migration.run(schema, current)
-            current.version = index + 1
+            current.version = migration.revision
             if validate:
                 schema.validate(current, context=f"Migration {migration.revision!r} produced invalid data:")
         return current
 
-    def render_types(self, *, version: int | None = None, style: str = "dataclass") -> str:
+    def render_types(self, *, version: Version | None = None, style: str = "dataclass") -> str:
         """Render Python source for the schema at the requested version."""
 
         return render_module(self.schema_at(version), style=style)
 
-    def build_types(self, *, version: int | None = None, style: str = "dataclass") -> dict[str, type[object]]:
+    def build_types(self, *, version: Version | None = None, style: str = "dataclass") -> dict[str, type[object]]:
         """Build runtime classes for the schema at the requested version."""
 
         return build_types(self.schema_at(version), style=style)
 
-    def _resolve_version(self, version: int | None) -> int:
-        target = self.current_version if version is None else version
-        if target < 0 or target > self.current_version:
-            raise VersionError(f"Version must be between 0 and {self.current_version}, got {target}")
-        return target
+    def _replay(self, migrations: Iterable[Migration]) -> Schema:
+        schema = self.base_schema.copy()
+        for migration in migrations:
+            migration.run(schema)
+        return schema
+
+    def _check_order(self, migrations: list[Migration], target: Version) -> None:
+        """Reject merged branches whose result depends on which branch runs first."""
+
+        usual = self.history.through(target)
+        if migrations != usual and not self._replay(migrations).same_types(self._replay(usual)):
+            raise VersionError(f"Branches merged in {target!r} give different schemas depending on their order")

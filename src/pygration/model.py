@@ -12,6 +12,9 @@ from dataclasses import dataclass, field
 from typing import TypeAlias
 
 
+# A revision name, or a number: 0 before the first migration, and otherwise the
+# count of applied migrations, as stored before revisions had names.
+Version: TypeAlias = int | str
 ScalarValue: TypeAlias = str | int | float | bool | None
 
 
@@ -53,7 +56,7 @@ class Snapshot:
 
     root: str
     nodes: dict[str, Node]
-    version: int = 0
+    version: Version = 0
 
     def copy(self) -> "Snapshot":
         """Deep-copy all nodes and values for isolated migration execution."""

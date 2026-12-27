@@ -15,9 +15,15 @@ class Migration:
     The older form is still supported: ``apply`` changes only the schema, and
     ``migrate_snapshot`` must bring the data to the same shape by hand. A
     migration uses one form or the other, never both.
+
+    ``revision`` is a unique name that must never change, because snapshots
+    store it. ``parent`` names the revision this one follows. A migration that
+    merges branches has a tuple of parents. Without a ``parent``, a migration
+    follows the one before it.
     """
 
     revision: str = ""
+    parent: str | tuple[str, ...] | None = None
     description: str = ""
 
     def migrate(self, m: MigrationEditor) -> None:

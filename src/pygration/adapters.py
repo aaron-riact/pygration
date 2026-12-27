@@ -6,13 +6,13 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from pygration.model import Node, Reference, Snapshot, Value
+from pygration.model import Node, Reference, Snapshot, Value, Version
 
 
 class Adapter(Protocol):
     """Protocol for converting consumer objects to and from snapshots."""
 
-    def export(self, root: object, *, version: int = 0) -> Snapshot:
+    def export(self, root: object, *, version: Version = 0) -> Snapshot:
         """Normalize a consumer-owned object graph into a versioned snapshot."""
 
     def build(self, snapshot: Snapshot, *, types: Mapping[str, type[Any]] | None = None) -> object:
@@ -38,7 +38,7 @@ class CallbackAdapter:
     construct: Callable[[str, dict[str, Any], Mapping[str, type[Any]] | None], Any]
     identifier_for: Callable[[Any], str] | None = None
 
-    def export(self, root: object, *, version: int = 0) -> Snapshot:
+    def export(self, root: object, *, version: Version = 0) -> Snapshot:
         """Convert a consumer object graph into a normalized snapshot."""
 
         nodes: dict[str, Node] = {}

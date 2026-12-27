@@ -120,5 +120,5 @@ def test_manager_names_the_migration_that_broke_the_data():
 def test_manager_checks_the_input_snapshot():
     manager = MigrationManager([CreateRoot(), ForgottenRename()])
 
-    with pytest.raises(ValidationError, match="Snapshot does not match version 1"):
+    with pytest.raises(ValidationError, match="Snapshot does not match version 'create'"):
         manager.migrate_snapshot(Snapshot("r", {"r": Node("r", "Root", {"a": "text"})}, 1))

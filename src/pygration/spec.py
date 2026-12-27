@@ -81,6 +81,14 @@ class Schema:
 
         return Schema(types=OrderedDict((type_name, spec.copy()) for type_name, spec in self.types.items()))
 
+    def same_types(self, other: "Schema") -> bool:
+        """Compare two schemas without regard to the order of types and fields."""
+
+        def unordered(schema: Schema) -> dict[str, Any]:
+            return {name: (spec.base, spec.args, spec.kwargs, dict(spec.fields)) for name, spec in schema.types.items()}
+
+        return unordered(self) == unordered(other)
+
     def effective_fields(self, type_name: str) -> "OrderedDict[str, FieldSpec]":
         """Resolve a type's fields by walking its base chain, root ancestor first.
 

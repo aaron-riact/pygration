@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from types import ModuleType
 
+from pygration.history import History, VersionError
 from pygration.migration import Migration
 
 
@@ -15,33 +16,46 @@ MIGRATION_LIKE_PATTERN = re.compile(r"^m\d.*\.py$")
 
 
 def load_migrations(directory: str | Path) -> list[Migration]:
-    """Load migration instances from a directory in revision order.
+    """Load migration instances from a directory in number order.
 
-    Raises ``ValueError`` if the files are not numbered 1, 2, 3, ... exactly
-    once each. A snapshot version is a position in this list, so a skipped or
-    duplicated number would make old snapshots miss a migration.
+    A migration without a ``revision`` is named after its file. A migration
+    without a ``parent`` follows the file with the previous number, so a gap or
+    a duplicate there raises ``ValueError``.
     """
 
-    return [_extract_migration(_load_module(file_path), file_path) for file_path in _migration_files(Path(directory))]
+    numbered = [(number, path, _extract_migration(_load_module(path), path)) for number, path in _migration_files(Path(directory))]
+    for _, path, migration in numbered:
+        migration.revision = migration.revision or path.stem.removeprefix("m")
+    for number, path, migration in numbered:
+        if migration.parent is None:
+            migration.parent = _previous_revision(number, path, numbered)
+    return [migration for _, _, migration in numbered]
 
 
-def scaffold_migration(directory: str | Path, name: str) -> Path:
-    """Create a new numbered migration stub and return its path."""
+def scaffold_migration(directory: str | Path, name: str, *, merge: bool = False) -> Path:
+    """Create a new numbered migration stub and return its path.
+
+    With ``merge``, the stub joins all branches of the history.
+    """
 
     path = Path(directory)
     path.mkdir(parents=True, exist_ok=True)
-    next_number = len(_migration_files(path)) + 1
+    history = History(load_migrations(path))
+    parents = tuple(history.heads) if merge else (history.head,) if history.head else ()
+    if merge and len(parents) < 2:
+        raise VersionError("There are no branches to merge")
+    number = max((number for number, _ in _migration_files(path)), default=0) + 1
     slug = _slugify(name)
-    file_path = path / f"m{next_number:03d}_{slug}.py"
-    file_path.write_text(_render_stub(next_number, slug), encoding="utf-8")
+    file_path = path / f"m{number:03d}_{slug}.py"
+    file_path.write_text(_render_stub(f"{number:03d}_{slug}", parents, slug), encoding="utf-8")
     return file_path
 
 
-def _migration_files(directory: Path) -> list[Path]:
-    """Return the migration files in number order, checking names and numbering."""
+def _migration_files(directory: Path) -> list[tuple[int, Path]]:
+    """Return the numbered migration files in order, checking their names."""
 
     numbered: list[tuple[int, Path]] = []
-    for file_path in sorted(directory.iterdir()):
+    for file_path in directory.iterdir():
         if not file_path.is_file():
             continue
         match = MIGRATION_FILE_PATTERN.match(file_path.name)
@@ -49,12 +63,19 @@ def _migration_files(directory: Path) -> list[Path]:
             numbered.append((int(match.group("number")), file_path))
         elif MIGRATION_LIKE_PATTERN.match(file_path.name):
             raise ValueError(f"Invalid migration file name {file_path.name!r}, expected a name like 'm001_add_color.py'")
+    return sorted(numbered)
 
-    numbered.sort()
-    for expected, (number, file_path) in enumerate(numbered, start=1):
-        if number != expected:
-            raise ValueError(f"Expected migration number {expected:03d}, found {file_path.name!r}")
-    return [file_path for _, file_path in numbered]
+
+def _previous_revision(number: int, path: Path, numbered: list[tuple[int, Path, Migration]]) -> str | tuple[str, ...]:
+    if number == 1 and sum(other == 1 for other, _, _ in numbered) == 1:
+        return ()
+    previous = [migration.revision for other, _, migration in numbered if other == number - 1]
+    if len(previous) != 1:
+        raise ValueError(
+            f"Migration file {path.name!r} has no parent, and there is not exactly one file before it. "
+            "Set its parent to the revision it follows"
+        )
+    return previous[0]
 
 
 def _slugify(name: str) -> str:
@@ -83,15 +104,15 @@ def _extract_migration(module: ModuleType, file_path: Path) -> Migration:
     raise TypeError(f"Migration file {file_path} does not expose a valid migration")
 
 
-def _render_stub(number: int, slug: str) -> str:
-    revision = f"{number:03d}"
-    title = slug.replace("_", " ")
+def _render_stub(revision: str, parents: tuple[str, ...], slug: str) -> str:
+    parent = parents[0] if len(parents) == 1 else parents
     return f'''from pygration import Migration, MigrationEditor
 
 
 class Migration(Migration):
     revision = "{revision}"
-    description = "{title}"
+    parent = {parent!r}
+    description = "{slug.replace("_", " ")}"
 
     def migrate(self, m: MigrationEditor) -> None:
         """Change the schema and the data for this revision."""

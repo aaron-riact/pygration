@@ -16,6 +16,7 @@ def build_parser() -> argparse.ArgumentParser:
     new_parser = subparsers.add_parser("new", help="Create a numbered migration stub")
     new_parser.add_argument("name", help="Human-readable migration name")
     new_parser.add_argument("--directory", default="migrations", help="Directory containing migration files")
+    new_parser.add_argument("--merge", action="store_true", help="Join all branches of the migration history")
 
     render_parser = subparsers.add_parser("render", help="Render runtime classes from migrations")
     render_parser.add_argument("--directory", default="migrations", help="Directory containing migration files")
@@ -30,7 +31,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "new":
-        file_path = scaffold_migration(args.directory, args.name)
+        file_path = scaffold_migration(args.directory, args.name, merge=args.merge)
         print(file_path)
         return 0
 

@@ -44,7 +44,7 @@ def test_manager_replays_schema_and_snapshot_versions():
     migrated = manager.migrate_snapshot(snapshot)
 
     assert list(schema.types["Leaf"].fields) == ["name", "color"]
-    assert migrated.version == 2
+    assert migrated.version == "002"
     assert migrated.nodes["leaf-1"].fields["color"] == "legacy-red"
 
 
