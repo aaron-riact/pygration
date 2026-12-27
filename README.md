@@ -81,6 +81,17 @@ current_scene = adapter.build(migrated, types=types)
 
 See [examples/namedtuple_workflow.py](examples/namedtuple_workflow.py) for a complete runnable example.
 
+## Generated types
+
+`--style dataclass` (the default) writes frozen dataclasses with real inheritance. `--style namedtuple` writes `NamedTuple` classes, which contain all inherited fields.
+
+- **Required field after a default.** A dataclass takes this field by keyword only: `Leaf("a", size=2)`. A named tuple keeps the field position, and raises `TypeError` if the value is missing.
+- **Changeable defaults.** Each instance gets its own copy of a default such as `[]`.
+- **Default values.** Defaults can be plain values, containers, enum members, paths, importable classes and functions, and values whose `repr` recreates them, such as `Decimal("1.5")`. Other defaults raise `SchemaError`.
+- **Base outside the schema.** For dataclasses, give the full path of the class: `create_type("DrawerJoint", base="scene.joints.Joint")`. The base must be a frozen dataclass or a normal class. A name without a module raises `SchemaError`. Named tuples cannot be generated for such a type, because the fields of the base are unknown.
+
+If a named tuple needs one of the first two rules, the generated class extends a private `NamedTuple` and has its own constructor. Its `_field_defaults` is then empty.
+
 ## Library surface
 
 - `Migration`: base class for schema and snapshot migrations
@@ -97,12 +108,7 @@ See [examples/namedtuple_workflow.py](examples/namedtuple_workflow.py) for a com
 
 ## Known issues
 
-Dataclass generation can produce source that raises `NameError` when it runs. This affects `build_types` and the output of `render_types` and `pygration render`. There are two cases:
-
-- **Subclass created before its base.** Types are rendered in creation order, so the subclass refers to a base that is not defined yet. Workaround: call `create_type` for the base first.
-- **Base outside the schema.** `create_type("DrawerJoint", base="Joint")` is allowed when `Joint` is not in the schema, but the generated source does not import or define `Joint`. Workaround: use your own renderer.
-
-The `namedtuple` style is not affected, because it flattens inherited fields and does not refer to the base class.
+- **Subclass created before its base.** The `dataclass` style writes types in creation order, so the source raises `NameError` when it runs. Workaround: call `create_type` for the base first.
 
 ## Development
 
