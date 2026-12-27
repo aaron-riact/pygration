@@ -11,7 +11,9 @@ from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from pygration.model import Snapshot
 from pygration.typeexpr import refers_to, rename_in_annotation
+from pygration.validation import ValidationError, find_problems
 
 
 MISSING = object()
@@ -95,6 +97,14 @@ class Schema:
         ``SchemaEditor.create_type``'s docstring on external bases.
         """
 
+        resolved: OrderedDict[str, FieldSpec] = OrderedDict()
+        for spec in reversed(self.base_chain(type_name)):
+            resolved.update(spec.fields)
+        return resolved
+
+    def base_chain(self, type_name: str) -> list[TypeSpec]:
+        """Return a type and its modeled ancestors, nearest first."""
+
         self._require_type(type_name)
         chain: dict[str, TypeSpec] = {}
         current: str | None = type_name
@@ -103,11 +113,24 @@ class Schema:
                 raise SchemaError(f"Cycle detected in base chain for type {type_name!r}")
             chain[current] = self.types[current]
             current = chain[current].base
+        return list(chain.values())
 
-        resolved: OrderedDict[str, FieldSpec] = OrderedDict()
-        for spec in reversed(chain.values()):
-            resolved.update(spec.fields)
-        return resolved
+    def is_subtype(self, type_name: str, ancestor: str) -> bool:
+        """Tell whether a type is the ancestor itself or inherits from it."""
+
+        return any(spec.name == ancestor for spec in self.base_chain(type_name))
+
+    def has_external_base(self, type_name: str) -> bool:
+        """Tell whether a type inherits from a type this schema does not model."""
+
+        return self.base_chain(type_name)[-1].base is not None
+
+    def validate(self, snapshot: Snapshot, *, context: str = "") -> None:
+        """Raise ``ValidationError`` if the snapshot does not match this schema."""
+
+        problems = find_problems(self, snapshot)
+        if problems:
+            raise ValidationError(problems, context)
 
     def _require_type(self, name: str) -> TypeSpec:
         try:

@@ -41,8 +41,13 @@ class MigrationManager:
             migration.apply(editor)
         return schema
 
-    def migrate_snapshot(self, snapshot: Snapshot, *, to_version: int | None = None) -> Snapshot:
-        """Apply data migrations from the snapshot version up to the target."""
+    def migrate_snapshot(self, snapshot: Snapshot, *, to_version: int | None = None, validate: bool = True) -> Snapshot:
+        """Apply data migrations from the snapshot version up to the target.
+
+        The snapshot is checked against the schema before the first migration
+        and after each one, so an error names the migration that caused it.
+        Pass ``validate=False`` for data that the schema describes only partly.
+        """
 
         target_version = self._resolve_version(to_version)
         if snapshot.version > target_version:
@@ -51,10 +56,17 @@ class MigrationManager:
             )
 
         current = snapshot.copy()
+        schema = self.schema_at(current.version)
+        if validate:
+            schema.validate(current, context=f"Snapshot does not match version {current.version}:")
         for index in range(current.version, target_version):
-            migrated = self.migrations[index].migrate_snapshot(current)
+            migration = self.migrations[index]
+            migration.apply(SchemaEditor(schema))
+            migrated = migration.migrate_snapshot(current)
             current = migrated.copy() if migrated is not current else migrated
             current.version = index + 1
+            if validate:
+                schema.validate(current, context=f"Migration {migration.revision!r} produced invalid data:")
         return current
 
     def render_types(self, *, version: int | None = None, style: str = "dataclass") -> str:

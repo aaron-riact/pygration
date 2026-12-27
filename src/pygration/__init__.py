@@ -7,6 +7,7 @@ from pygration.manager import MigrationManager
 from pygration.migration import Migration
 from pygration.model import Node, Reference, Snapshot
 from pygration.schema import MISSING, FieldSpec, Schema, SchemaEditor, TypeSpec
+from pygration.validation import ValidationError
 
 __all__ = [
 	"CallbackAdapter",
@@ -20,6 +21,7 @@ __all__ = [
 	"SchemaEditor",
 	"Snapshot",
 	"TypeSpec",
+	"ValidationError",
 	"__version__",
 	"build_types",
 	"load_migrations",
