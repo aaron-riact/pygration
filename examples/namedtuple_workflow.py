@@ -25,7 +25,7 @@ def main() -> None:
     manager = MigrationManager(load_migrations(migrations_dir))
 
     legacy_scene = LegacyBranch(name="root", children=[LegacyLeaf(name="leaf-a")])
-    snapshot = adapter.export(legacy_scene, version=1)
+    snapshot = adapter.export(legacy_scene, version="001")
     migrated = manager.migrate_snapshot(snapshot)
     generated_types = manager.build_types(style="namedtuple")
     scene = adapter.build(migrated, types=generated_types)

@@ -27,19 +27,23 @@ Migrating normalized Python-level snapshots is more stable because it encodes do
 
 The schema DSL is intentionally small and mutation-oriented. The important operations are:
 
-- `create_type(name)`
+- `create_type(name, base=...)`
 - `delete_type(name)`
 - `rename_type(old_name, new_name)`
 - `add_field(type_name, field_name, annotation, default=...)`
-- `remove_field(type_name, field_name)`
+- `remove_field(type_name, field_name, restore=...)`
 - `rename_field(type_name, old_name, new_name)`
 - `alter_field(type_name, field_name, annotation=..., default=...)`
+- `map_nodes(type_name, function, inverse=...)`
+- `map_snapshot(function, inverse=...)`
 
-This keeps migration history linear and readable in the same way Rails migrations are readable, while still generating current runtime classes from that recorded history.
+In `migrate()`, each operation changes the schema and the data together, so the two cannot disagree. Operations are recorded as values. Each one can produce its inverse, which is how `downgrade_snapshot()` works.
+
+This keeps migration history readable in the same way Rails migrations are readable, while still generating current runtime classes from that recorded history.
 
 ## Complex migrations
 
-Complex migrations that span multiple classes are expressed in `migrate_snapshot()`.
+Complex migrations that span multiple classes are expressed with `map_nodes()` and `map_snapshot()`. The older form, `apply()` with `migrate_snapshot()`, is still supported.
 
 Examples:
 
@@ -49,6 +53,13 @@ Examples:
 - rename a type and fan data out across several fields
 
 Because the migration sees a normalized graph instead of a serializer-specific blob, these transformations can stay focused on domain semantics.
+
+## Correctness rules
+
+- If data matches a schema, the migrated data must match the migrated schema. The manager checks this around every migration.
+- A changed default does not change what old data means. Nodes without a value get the old default first.
+- History is a graph of named revisions. Merged branches must give the same schema in either order.
+- An operation that loses data cannot be reversed unless the migration says how to restore the data.
 
 ## Generated runtime classes
 
