@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 from collections import namedtuple
+from dataclasses import replace
+
+import pytest
 
 from pygration.adapters import CallbackAdapter
 from pygration.loader import load_migrations, scaffold_migration
@@ -49,6 +52,20 @@ def test_export_keeps_temporary_nodes_distinct():
     snapshot = adapter.export(Branch(name="root", children=[Wrapper(name) for name in names]))
 
     assert adapter.build(snapshot) == names
+
+
+def test_export_rejects_duplicate_identifiers():
+    adapter = replace(build_namedtuple_adapter(), identifier_for=lambda value: type(value).__name__)
+
+    with pytest.raises(ValueError, match="'Leaf' for more than one object"):
+        adapter.export(Branch(name="root", children=[Leaf(name="a"), Leaf(name="b")]))
+
+
+def test_export_rejects_dict_keys_that_collide_as_strings():
+    adapter = build_namedtuple_adapter()
+
+    with pytest.raises(ValueError, match="More than one dict key becomes '1'"):
+        adapter.export(Branch(name="root", children={1: "a", "1": "b"}))
 
 
 def test_scaffold_migration_creates_sequential_files(tmp_path):

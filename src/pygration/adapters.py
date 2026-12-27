@@ -45,6 +45,7 @@ class CallbackAdapter:
         # Keep each object next to its identifier: an id() is only unique while
         # the object is alive, and get_fields may return temporary objects.
         seen: dict[int, tuple[Any, str]] = {}
+        identifiers: set[str] = set()
 
         def ensure_node(value: Any) -> Reference:
             object_id = id(value)
@@ -52,6 +53,9 @@ class CallbackAdapter:
                 return Reference(seen[object_id][1])
 
             identifier = self.identifier_for(value) if self.identifier_for else f"n{len(seen) + 1}"
+            if identifier in identifiers:
+                raise ValueError(f"identifier_for returned {identifier!r} for more than one object")
+            identifiers.add(identifier)
             seen[object_id] = (value, identifier)
             fields = {name: export_value(field_value) for name, field_value in self.get_fields(value).items()}
             nodes[identifier] = Node(identifier=identifier, type_name=self.get_type_name(value), fields=fields)
@@ -65,7 +69,13 @@ class CallbackAdapter:
             if isinstance(value, tuple):
                 return tuple(export_value(item) for item in value)
             if isinstance(value, dict):
-                return {str(key): export_value(item) for key, item in value.items()}
+                exported: dict[str, Value] = {}
+                for key, item in value.items():
+                    name = str(key)
+                    if name in exported:
+                        raise ValueError(f"More than one dict key becomes {name!r} when converted to a string")
+                    exported[name] = export_value(item)
+                return exported
             return value
 
         root_reference = ensure_node(root)
