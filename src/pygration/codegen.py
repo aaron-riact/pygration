@@ -148,11 +148,7 @@ def _render_base(schema: Schema, type_spec: TypeSpec, modules: set[str]) -> str:
 def _external_base(schema: Schema, type_name: str) -> str | None:
     """Return the base outside the schema at the end of a type's base chain, if any."""
 
-    schema.effective_fields(type_name)  # rejects cycles
-    base = schema.types[type_name].base
-    while base in schema.types:
-        base = schema.types[base].base
-    return base
+    return schema.base_chain(type_name)[-1].base
 
 
 def _required_after_default(schema: Schema, type_name: str) -> set[str]:
