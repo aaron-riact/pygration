@@ -19,6 +19,10 @@ from pygration.typeexpr import refers_to, rename_in_annotation
 T = TypeVar("T")
 
 
+class IrreversibleError(ValueError):
+    """Raised when a migration does not say how to restore the data it changed."""
+
+
 class Operation(ABC):
     """One step of a migration."""
 
@@ -26,17 +30,25 @@ class Operation(ABC):
     def apply(self, schema: Schema, snapshot: Snapshot | None = None) -> None:
         """Change the schema in place, and the snapshot too if there is one."""
 
+    @abstractmethod
+    def inverse(self, before: Schema) -> "Operation":
+        """Return the operation that undoes this one. ``before`` is the schema it was applied to."""
+
 
 @dataclass(frozen=True, slots=True)
 class CreateType(Operation):
     """Add a type. No data can use it yet."""
 
     spec: TypeSpec
+    index: int | None = None
 
     def apply(self, schema: Schema, snapshot: Snapshot | None = None) -> None:
         if self.spec.name in schema.types:
             raise SchemaError(f"Type {self.spec.name!r} already exists")
-        schema.types[self.spec.name] = self.spec.copy()
+        schema.types = _with_item(schema.types, self.spec.name, self.spec.copy(), self.index)
+
+    def inverse(self, before: Schema) -> Operation:
+        return DeleteType(self.spec.name)
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +80,9 @@ class DeleteType(Operation):
                 del snapshot.nodes[node.identifier]
         del schema.types[self.type_name]
 
+    def inverse(self, before: Schema) -> Operation:
+        return CreateType(before.types[self.type_name].copy(), list(before.types).index(self.type_name))
+
 
 @dataclass(frozen=True, slots=True)
 class RenameType(Operation):
@@ -91,17 +106,23 @@ class RenameType(Operation):
             for field in spec.fields.values():
                 field.annotation = rename_in_annotation(field.annotation, self.old_name, self.new_name)
 
+    def inverse(self, before: Schema) -> Operation:
+        return RenameType(self.new_name, self.old_name)
+
 
 @dataclass(frozen=True, slots=True)
 class AddField(Operation):
     """Add a field and write its default into existing nodes.
 
     Nodes get no value when the field has no default. The migration must then
-    supply one, for example with ``map_nodes``.
+    supply one, for example with ``map_nodes``. ``fill`` computes the value of
+    each node instead, to restore a field that was removed.
     """
 
     type_name: str
     field: FieldSpec
+    index: int | None = None
+    fill: Callable[[Node], Any] | None = None
 
     def apply(self, schema: Schema, snapshot: Snapshot | None = None) -> None:
         name = self.field.name
@@ -111,9 +132,17 @@ class AddField(Operation):
         if snapshot is not None:
             # An absent value of an overridden field meant the inherited default.
             previous = schema.effective_fields(self.type_name).get(name, self.field)
-        owner.fields[name] = self.field.copy()
+        owner.fields = _with_item(owner.fields, name, self.field.copy(), self.index)
         if snapshot is not None:
-            _write_default(snapshot, _types_using(schema, self.type_name, name), previous)
+            users = _types_using(schema, self.type_name, name)
+            if self.fill:
+                for node in _nodes_of(snapshot, users):
+                    node.fields[name] = self.fill(node)
+            else:
+                _write_default(snapshot, users, previous)
+
+    def inverse(self, before: Schema) -> Operation:
+        return RemoveField(self.type_name, self.field.name)
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +151,7 @@ class RemoveField(Operation):
 
     type_name: str
     field_name: str
+    restore: Callable[[Node], Any] | None = None
 
     def apply(self, schema: Schema, snapshot: Snapshot | None = None) -> None:
         removed = schema.require_field(self.type_name, self.field_name)
@@ -134,6 +164,17 @@ class RemoveField(Operation):
             return
         for node in _nodes_of(snapshot, users):
             node.fields.pop(self.field_name, None)
+
+    def inverse(self, before: Schema) -> Operation:
+        field = before.require_field(self.type_name, self.field_name).copy()
+        index = list(before.types[self.type_name].fields).index(self.field_name)
+        if any(self.field_name in ancestor.fields for ancestor in before.base_chain(self.type_name)[1:]):
+            return AddField(self.type_name, field, index)  # the inherited field kept the values
+        if self.restore is None:
+            raise IrreversibleError(
+                f"Removing {self.type_name}.{self.field_name} loses its values. Pass restore= to remove_field to reverse it"
+            )
+        return AddField(self.type_name, field, index, self.restore)
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,6 +210,9 @@ class RenameField(Operation):
             for node in _nodes_of(snapshot, users):
                 node.fields = dict(_with_key_renamed(node.fields, self.old_name, self.new_name))
 
+    def inverse(self, before: Schema) -> Operation:
+        return RenameField(self.type_name, self.new_name, self.old_name)
+
 
 @dataclass(frozen=True, slots=True)
 class AlterField(Operation):
@@ -188,6 +232,9 @@ class AlterField(Operation):
             _write_default(snapshot, _types_using(schema, self.type_name, name), previous)
         schema.types[self.type_name].fields[name] = self.field.copy()
 
+    def inverse(self, before: Schema) -> Operation:
+        return AlterField(self.type_name, before.require_field(self.type_name, self.field.name).copy())
+
 
 @dataclass(frozen=True, slots=True)
 class MapNodes(Operation):
@@ -195,6 +242,7 @@ class MapNodes(Operation):
 
     type_name: str
     function: Callable[[Node], Any]
+    undo: Callable[[Node], Any] | None = None
 
     def apply(self, schema: Schema, snapshot: Snapshot | None = None) -> None:
         schema.require_type(self.type_name)
@@ -202,12 +250,18 @@ class MapNodes(Operation):
             for node in _nodes_of(snapshot, schema.subtypes(self.type_name)):
                 self.function(node)
 
+    def inverse(self, before: Schema) -> Operation:
+        if self.undo is None:
+            raise IrreversibleError(f"The map_nodes step on {self.type_name!r} has no inverse function")
+        return MapNodes(self.type_name, self.undo, self.function)
+
 
 @dataclass(frozen=True, slots=True)
 class MapSnapshot(Operation):
     """Run custom code on the whole snapshot, for example to add or join nodes."""
 
     function: Callable[[Snapshot], Any]
+    undo: Callable[[Snapshot], Any] | None = None
 
     def apply(self, schema: Schema, snapshot: Snapshot | None = None) -> None:
         if snapshot is None:
@@ -215,6 +269,11 @@ class MapSnapshot(Operation):
         result = self.function(snapshot)
         if result is not None and result is not snapshot:
             raise TypeError("A map_snapshot function must change the snapshot it receives, not return another one")
+
+    def inverse(self, before: Schema) -> Operation:
+        if self.undo is None:
+            raise IrreversibleError("A map_snapshot step has no inverse function")
+        return MapSnapshot(self.undo, self.function)
 
 
 def _types_using(schema: Schema, type_name: str, field_name: str) -> list[TypeSpec]:
@@ -234,6 +293,12 @@ def _write_default(snapshot: Snapshot, specs: Iterable[TypeSpec], field: FieldSp
         for node in _nodes_of(snapshot, specs):
             if field.name not in node.fields:
                 node.fields[field.name] = clone_value(field.default)
+
+
+def _with_item(items: OrderedDict[str, T], key: str, item: T, index: int | None) -> OrderedDict[str, T]:
+    pairs = list(items.items())
+    pairs.insert(len(pairs) if index is None else index, (key, item))
+    return OrderedDict(pairs)
 
 
 def _with_key_renamed(items: dict[str, T], old_key: str, new_key: str) -> OrderedDict[str, T]:

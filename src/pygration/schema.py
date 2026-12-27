@@ -74,10 +74,14 @@ class SchemaEditor:
         self._run(AddField(type_name, FieldSpec(field_name, annotation, default, args, kwargs)))
         return self.schema.types[type_name].fields[field_name]
 
-    def remove_field(self, type_name: str, field_name: str) -> None:
-        """Remove a field from a generated type."""
+    def remove_field(self, type_name: str, field_name: str, *, restore: Callable[[Node], Any] | None = None) -> None:
+        """Remove a field from a generated type.
 
-        self._run(RemoveField(type_name, field_name))
+        ``restore`` computes the value for a node when the migration is
+        reversed. Without it, the removal cannot be reversed.
+        """
+
+        self._run(RemoveField(type_name, field_name, restore))
 
     def rename_field(self, type_name: str, old_name: str, new_name: str) -> None:
         """Rename a field, and its overrides in subtypes, while preserving order and definition."""
@@ -113,22 +117,23 @@ class MigrationEditor(SchemaEditor):
 
     The same migration also runs without data, to replay the schema. Custom
     code therefore belongs in ``map_nodes`` or ``map_snapshot``, which run it
-    only when there is data.
+    only when there is data. Give it an ``inverse`` to make the migration
+    reversible.
     """
 
     def __init__(self, schema: Schema, snapshot: Snapshot | None = None):
         super().__init__(schema)
         self._snapshot = snapshot
 
-    def map_nodes(self, type_name: str, function: Callable[[Node], Any]) -> None:
+    def map_nodes(self, type_name: str, function: Callable[[Node], Any], *, inverse: Callable[[Node], Any] | None = None) -> None:
         """Call ``function`` with every node of a type and its subtypes, to change it in place."""
 
-        self._run(MapNodes(type_name, function))
+        self._run(MapNodes(type_name, function, inverse))
 
-    def map_snapshot(self, function: Callable[[Snapshot], Any]) -> None:
+    def map_snapshot(self, function: Callable[[Snapshot], Any], *, inverse: Callable[[Snapshot], Any] | None = None) -> None:
         """Call ``function`` with the whole snapshot, to change it in place."""
 
-        self._run(MapSnapshot(function))
+        self._run(MapSnapshot(function, inverse))
 
     def _run(self, operation: Operation) -> None:
         operation.apply(self.schema, self._snapshot)

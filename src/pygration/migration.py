@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pygration.model import Snapshot
+from pygration.operations import IrreversibleError, Operation
 from pygration.schema import MigrationEditor, Schema, SchemaEditor
 
 
@@ -69,3 +70,19 @@ class Migration:
             return None
         migrated = self.migrate_snapshot(snapshot)
         return migrated if migrated is snapshot else migrated.copy()
+
+    def inverse_operations(self, schema: Schema) -> list[Operation]:
+        """Apply this step to the schema in place, and return the operations that undo it."""
+
+        if not self.is_paired:
+            raise IrreversibleError(f"Migration {self.revision!r} cannot be reversed because it does not use migrate()")
+        editor = MigrationEditor(schema.copy())
+        self.migrate(editor)
+        inverses: list[Operation] = []
+        for operation in editor.operations:
+            try:
+                inverses.append(operation.inverse(schema))
+            except IrreversibleError as error:
+                raise IrreversibleError(f"Migration {self.revision!r} cannot be reversed: {error}") from error
+            operation.apply(schema)
+        return inverses[::-1]

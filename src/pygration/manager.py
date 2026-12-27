@@ -56,6 +56,32 @@ class MigrationManager:
                 schema.validate(current, context=f"Migration {migration.revision!r} produced invalid data:")
         return current
 
+    def downgrade_snapshot(self, snapshot: Snapshot, *, to_version: Version, validate: bool = True) -> Snapshot:
+        """Reverse data migrations from the snapshot version back to an earlier one.
+
+        Values of fields that did not exist in the earlier version are lost.
+        Raises ``IrreversibleError`` before changing any data if a migration
+        does not say how to restore what it removed.
+        """
+
+        start, target = self.history.resolve(snapshot.version), self.history.resolve(to_version)
+        kept, undone = self.history.through(target), self.history.between(target, start)
+        self._check_order(kept + undone, start)
+
+        schema = self._replay(kept)
+        steps = [(migration, migration.inverse_operations(schema)) for migration in undone]
+
+        current = snapshot.copy()
+        if validate:
+            schema.validate(current, context=f"Snapshot does not match version {start!r}:")
+        for migration, operations in reversed(steps):
+            for operation in operations:
+                operation.apply(schema, current)
+            if validate:
+                schema.validate(current, context=f"Reversing migration {migration.revision!r} produced invalid data:")
+        current.version = target
+        return current
+
     def render_types(self, *, version: Version | None = None, style: str = "dataclass") -> str:
         """Render Python source for the schema at the requested version."""
 
