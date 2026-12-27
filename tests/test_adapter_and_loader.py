@@ -77,6 +77,35 @@ def test_scaffold_migration_creates_sequential_files(tmp_path):
     assert "class Migration(Migration):" in first.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize(
+    ("names", "message"),
+    [
+        (["m001_a.py", "m2_b.py"], "Invalid migration file name 'm2_b.py'"),
+        (["m001_a.py", "m002_a.py", "m002_b.py"], "Expected migration number 003, found 'm002_b.py'"),
+        (["m001_a.py", "m003_b.py"], "Expected migration number 002, found 'm003_b.py'"),
+    ],
+)
+def test_loader_rejects_bad_numbering(tmp_path, names, message):
+    for name in names:
+        (tmp_path / name).write_text(
+            "from pygration import Migration\n\n"
+            "class Migration(Migration):\n"
+            "    def apply(self, editor):\n"
+            "        pass\n",
+            encoding="utf-8",
+        )
+
+    with pytest.raises(ValueError, match=message):
+        load_migrations(tmp_path)
+
+
+def test_loader_continues_past_three_digits(tmp_path):
+    for number in range(1, 1001):
+        (tmp_path / f"m{number:03d}_step.py").touch()
+
+    assert scaffold_migration(tmp_path, "next").name == "m1001_next.py"
+
+
 def test_loader_and_manager_render_generated_types(tmp_path):
     (tmp_path / "m001_initial.py").write_text(
         "from pygration import Migration, SchemaEditor\n\n"

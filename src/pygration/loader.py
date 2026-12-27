@@ -10,20 +10,19 @@ from types import ModuleType
 from pygration.migration import Migration
 
 
-MIGRATION_FILE_PATTERN = re.compile(r"^m(?P<number>\d{3})_(?P<name>[a-z0-9_]+)\.py$")
+MIGRATION_FILE_PATTERN = re.compile(r"^m(?P<number>\d{3,})_(?P<name>[a-z0-9_]+)\.py$")
+MIGRATION_LIKE_PATTERN = re.compile(r"^m\d.*\.py$")
 
 
 def load_migrations(directory: str | Path) -> list[Migration]:
-    """Load migration instances from a directory in revision order."""
+    """Load migration instances from a directory in revision order.
 
-    path = Path(directory)
-    migrations: list[Migration] = []
-    for file_path in sorted(path.iterdir()):
-        if not file_path.is_file() or not MIGRATION_FILE_PATTERN.match(file_path.name):
-            continue
-        module = _load_module(file_path)
-        migrations.append(_extract_migration(module, file_path))
-    return migrations
+    Raises ``ValueError`` if the files are not numbered 1, 2, 3, ... exactly
+    once each. A snapshot version is a position in this list, so a skipped or
+    duplicated number would make old snapshots miss a migration.
+    """
+
+    return [_extract_migration(_load_module(file_path), file_path) for file_path in _migration_files(Path(directory))]
 
 
 def scaffold_migration(directory: str | Path, name: str) -> Path:
@@ -31,20 +30,31 @@ def scaffold_migration(directory: str | Path, name: str) -> Path:
 
     path = Path(directory)
     path.mkdir(parents=True, exist_ok=True)
-    next_number = _next_migration_number(path)
+    next_number = len(_migration_files(path)) + 1
     slug = _slugify(name)
     file_path = path / f"m{next_number:03d}_{slug}.py"
     file_path.write_text(_render_stub(next_number, slug), encoding="utf-8")
     return file_path
 
 
-def _next_migration_number(directory: Path) -> int:
-    numbers = []
-    for file_path in directory.iterdir():
+def _migration_files(directory: Path) -> list[Path]:
+    """Return the migration files in number order, checking names and numbering."""
+
+    numbered: list[tuple[int, Path]] = []
+    for file_path in sorted(directory.iterdir()):
+        if not file_path.is_file():
+            continue
         match = MIGRATION_FILE_PATTERN.match(file_path.name)
         if match:
-            numbers.append(int(match.group("number")))
-    return (max(numbers) + 1) if numbers else 1
+            numbered.append((int(match.group("number")), file_path))
+        elif MIGRATION_LIKE_PATTERN.match(file_path.name):
+            raise ValueError(f"Invalid migration file name {file_path.name!r}, expected a name like 'm001_add_color.py'")
+
+    numbered.sort()
+    for expected, (number, file_path) in enumerate(numbered, start=1):
+        if number != expected:
+            raise ValueError(f"Expected migration number {expected:03d}, found {file_path.name!r}")
+    return [file_path for _, file_path in numbered]
 
 
 def _slugify(name: str) -> str:
