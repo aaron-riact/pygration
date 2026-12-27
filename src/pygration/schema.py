@@ -92,19 +92,17 @@ class Schema:
         ``SchemaEditor.create_type``'s docstring on external bases.
         """
 
-        chain: list[TypeSpec] = [self._require_type(type_name)]
-        seen: set[str] = {type_name}
-        current = chain[0].base
-        while current is not None and current in self.types:
-            if current in seen:
+        self._require_type(type_name)
+        chain: dict[str, TypeSpec] = {}
+        current: str | None = type_name
+        while current in self.types:
+            if current in chain:
                 raise SchemaError(f"Cycle detected in base chain for type {type_name!r}")
-            seen.add(current)
-            spec = self.types[current]
-            chain.append(spec)
-            current = spec.base
+            chain[current] = self.types[current]
+            current = chain[current].base
 
         resolved: OrderedDict[str, FieldSpec] = OrderedDict()
-        for spec in reversed(chain):
+        for spec in reversed(chain.values()):
             resolved.update(spec.fields)
         return resolved
 
