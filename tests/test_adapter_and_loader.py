@@ -31,6 +31,26 @@ def test_callback_adapter_round_trips_namedtuple_graph():
     assert rebuilt == root
 
 
+def test_export_keeps_temporary_nodes_distinct():
+    class Wrapper:
+        def __init__(self, name):
+            self.name = name
+
+    # Each Leaf exists only while its Wrapper is exported, so Python can give
+    # the next Leaf the same id().
+    adapter = CallbackAdapter(
+        is_node=lambda value: isinstance(value, Leaf | Branch | Wrapper),
+        get_type_name=lambda value: type(value).__name__,
+        get_fields=lambda value: {"leaf": Leaf(value.name)} if isinstance(value, Wrapper) else value._asdict(),
+        construct=lambda type_name, fields, types: fields.get("leaf") or fields.get("children") or fields["name"],
+    )
+    names = [f"leaf-{index}" for index in range(20)]
+
+    snapshot = adapter.export(Branch(name="root", children=[Wrapper(name) for name in names]))
+
+    assert adapter.build(snapshot) == names
+
+
 def test_scaffold_migration_creates_sequential_files(tmp_path):
     first = scaffold_migration(tmp_path, "create scene")
     second = scaffold_migration(tmp_path, "add leaf color")

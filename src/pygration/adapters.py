@@ -42,15 +42,17 @@ class CallbackAdapter:
         """Convert a consumer object graph into a normalized snapshot."""
 
         nodes: dict[str, Node] = {}
-        seen: dict[int, str] = {}
+        # Keep each object next to its identifier: an id() is only unique while
+        # the object is alive, and get_fields may return temporary objects.
+        seen: dict[int, tuple[Any, str]] = {}
 
         def ensure_node(value: Any) -> Reference:
             object_id = id(value)
             if object_id in seen:
-                return Reference(seen[object_id])
+                return Reference(seen[object_id][1])
 
             identifier = self.identifier_for(value) if self.identifier_for else f"n{len(seen) + 1}"
-            seen[object_id] = identifier
+            seen[object_id] = (value, identifier)
             fields = {name: export_value(field_value) for name, field_value in self.get_fields(value).items()}
             nodes[identifier] = Node(identifier=identifier, type_name=self.get_type_name(value), fields=fields)
             return Reference(identifier)
