@@ -95,6 +95,15 @@ See [examples/namedtuple_workflow.py](examples/namedtuple_workflow.py) for a com
 - Cyclic object graph reification is intentionally out of scope for the first publishable version because it requires a two-phase construction protocol.
 - Generated runtime classes are available as frozen dataclasses or `NamedTuple` classes.
 
+## Known issues
+
+Dataclass generation can produce source that raises `NameError` when it runs. This affects `build_types` and the output of `render_types` and `pygration render`. There are two cases:
+
+- **Subclass created before its base.** Types are rendered in creation order, so the subclass refers to a base that is not defined yet. Workaround: call `create_type` for the base first.
+- **Base outside the schema.** `create_type("DrawerJoint", base="Joint")` is allowed when `Joint` is not in the schema, but the generated source does not import or define `Joint`. Workaround: use your own renderer.
+
+The `namedtuple` style is not affected, because it flattens inherited fields and does not refer to the base class.
+
 ## Development
 
 Install dev dependencies and run the test suite:
