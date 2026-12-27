@@ -24,7 +24,7 @@ class FieldSpec:
     what they mean (e.g. constraint objects and a label/description to hand
     to some target-specific "make me a field" function) -- see
     ``Schema.effective_fields`` and the renderer pattern in
-    ``examples/``/``tests/test_renderer_pattern.py``.
+    ``tests/test_renderer_pattern.py``.
     """
 
     name: str
@@ -49,7 +49,8 @@ class FieldSpec:
 class TypeSpec:
     """A generated runtime type with a stable field order.
 
-    ``base`` names another type in the same schema this type inherits from.
+    ``base`` names the parent type, which may or may not be modeled in this
+    schema (see ``SchemaEditor.create_type``).
     ``fields`` holds only the fields declared directly on this type — inherited
     fields are resolved on demand via ``Schema.effective_fields``. ``args``/
     ``kwargs`` are opaque passthrough, same as on ``FieldSpec``.
@@ -130,20 +131,10 @@ class SchemaEditor:
     def create_type(self, name: str, base: str | None = None, *args: Any, **kwargs: Any) -> TypeSpec:
         """Create a new runtime type and return it for follow-up mutations.
 
-        ``base`` does not have to be modeled in this schema -- a schema may
-        deliberately describe only a slice of a larger type system (e.g. one
-        family of classes whose real ancestor is defined elsewhere, outside
-        pygration entirely). An unmodeled base is not validated at all: it's
-        opaque to pygration, passed straight through for a renderer to
-        resolve however its target system does. ``Schema.effective_fields``
-        stops walking at the first base name this schema doesn't contain,
-        rather than erroring.
-
-        This does trade away eager, create-time cycle rejection for bases
-        that *are* modeled (previously guaranteed since a base had to exist
-        before its subtype could reference it) -- a cycle among modeled
-        types is now only caught lazily, the first time effective_fields
-        walks it.
+        ``base`` may name a type this schema does not model, e.g. an ancestor
+        defined outside pygration. It is stored unvalidated for a renderer to
+        resolve. Cycles among modeled types are detected by
+        ``Schema.effective_fields``, not here.
         """
 
         if name in self.schema.types:

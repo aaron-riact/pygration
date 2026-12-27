@@ -28,9 +28,8 @@ def render_module(schema: Schema, *, style: str = "dataclass") -> str:
 
     for type_spec in schema.types.values():
         if style == "dataclass":
-            # Real inheritance: only this type's own fields are emitted, and the
-            # base class (already rendered earlier, since bases must exist before
-            # their subclasses can be created) supplies the rest at runtime.
+            # Real inheritance: emit only this type's own fields; the base class
+            # supplies the rest at runtime.
             lines.append("@dataclass(slots=True, frozen=True)")
             lines.append(f"class {type_spec.name}({type_spec.base or 'object'}):")
             fields_to_render = type_spec.fields
