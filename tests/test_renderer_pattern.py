@@ -9,7 +9,7 @@ support needed from pygration itself.
 """
 from dataclasses import dataclass
 
-from pygration.schema import MISSING, Schema, SchemaEditor
+from pygration.schema import Schema, SchemaEditor
 
 
 # --- Stand-ins for a real target system (riact_common.property + RiStore's
@@ -48,7 +48,7 @@ def build_registry(schema: Schema) -> dict[str, BuiltClass]:
             if field.annotation in schema.types:
                 properties[field_name] = build_type(field.annotation)
             else:
-                default = None if field.default is MISSING else field.default
+                default = field.default if field.has_default else None
                 properties[field_name] = make_property(default, *field.args, **field.kwargs)
         result = BuiltClass(type_name, type_spec.base, properties)
         built[type_name] = result
