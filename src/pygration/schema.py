@@ -8,7 +8,7 @@ history to obtain the latest runtime types.
 from __future__ import annotations
 
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 
@@ -39,6 +39,11 @@ class FieldSpec:
 
         return self.default is not MISSING
 
+    def copy(self) -> "FieldSpec":
+        """Copy the field, including its mutable kwargs dict."""
+
+        return replace(self, kwargs=dict(self.kwargs))
+
 
 @dataclass(slots=True)
 class TypeSpec:
@@ -59,14 +64,9 @@ class TypeSpec:
     def copy(self) -> "TypeSpec":
         """Copy the type so schema snapshots stay isolated across replays."""
 
-        return TypeSpec(
-            name=self.name,
-            fields=OrderedDict(
-                (field_name, FieldSpec(field.name, field.annotation, field.default, field.args, dict(field.kwargs)))
-                for field_name, field in self.fields.items()
-            ),
-            base=self.base,
-            args=self.args,
+        return replace(
+            self,
+            fields=OrderedDict((field_name, spec.copy()) for field_name, spec in self.fields.items()),
             kwargs=dict(self.kwargs),
         )
 
