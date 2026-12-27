@@ -11,6 +11,8 @@ from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from pygration.typeexpr import refers_to, rename_in_annotation
+
 
 MISSING = object()
 
@@ -150,10 +152,19 @@ class SchemaEditor:
         dependents = [candidate.name for candidate in self.schema.types.values() if candidate.base == name]
         if dependents:
             raise SchemaError(f"Cannot delete type {name!r}: {', '.join(dependents)} extend it")
+        users = [
+            f"{candidate.name}.{field.name}"
+            for candidate in self.schema.types.values()
+            if candidate.name != name
+            for field in candidate.fields.values()
+            if refers_to(field.annotation, name)
+        ]
+        if users:
+            raise SchemaError(f"Cannot delete type {name!r}: {', '.join(users)} refer to it")
         del self.schema.types[name]
 
     def rename_type(self, old_name: str, new_name: str) -> None:
-        """Rename a runtime type while preserving field order, metadata, and any subclasses' base references."""
+        """Rename a runtime type and every base or annotation that refers to it."""
 
         if new_name in self.schema.types:
             raise SchemaError(f"Type {new_name!r} already exists")
@@ -163,6 +174,8 @@ class SchemaEditor:
         for type_name, candidate in self.schema.types.items():
             if candidate.base == old_name:
                 candidate.base = new_name
+            for field in candidate.fields.values():
+                field.annotation = rename_in_annotation(field.annotation, old_name, new_name)
             renamed[new_name if type_name == old_name else type_name] = candidate
         self.schema.types = renamed
 

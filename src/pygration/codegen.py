@@ -8,7 +8,9 @@ from types import ModuleType
 from typing import Any
 
 from pygration.literals import Source, is_shareable, render_value
+from pygration.ordering import CycleError, parents_first
 from pygration.schema import FieldSpec, Schema, SchemaError, TypeSpec
+from pygration.typeexpr import names_in, parse_annotation, render_expr
 
 
 def render_module(schema: Schema, *, style: str = "dataclass") -> str:
@@ -18,9 +20,9 @@ def render_module(schema: Schema, *, style: str = "dataclass") -> str:
         raise ValueError(f"Unsupported generation style: {style!r}")
 
     render_type = _render_dataclass if style == "dataclass" else _render_namedtuple
-    modules: set[str] = set()
+    modules = _annotation_modules(schema)
     body: list[str] = []
-    for type_spec in schema.types.values():
+    for type_spec in _bases_first(schema):
         body += [*render_type(schema, type_spec, modules), ""]
 
     lines = [
@@ -28,7 +30,7 @@ def render_module(schema: Schema, *, style: str = "dataclass") -> str:
         "from __future__ import annotations",
         "",
         "from dataclasses import dataclass, field as _field",
-        "from typing import Any, NamedTuple",
+        "from typing import Any, Literal, NamedTuple",
         *(f"import {module}" for module in sorted(modules)),
         "",
         *(["_MISSING = object()", ""] if any("_MISSING" in line for line in body) else []),
@@ -176,6 +178,32 @@ def _render_default(type_spec: TypeSpec, field_spec: FieldSpec, modules: set[str
     return default
 
 
+def _bases_first(schema: Schema) -> list[TypeSpec]:
+    def modeled_base(type_name: str) -> list[str]:
+        base = schema.types[type_name].base
+        return [base] if base in schema.types else []
+
+    try:
+        return [schema.types[name] for name in parents_first(schema.types, modeled_base)]
+    except CycleError as error:
+        raise SchemaError(f"Cycle detected in base chain: {error}") from error
+
+
+def _annotation_modules(schema: Schema) -> set[str]:
+    modules: set[str] = set()
+    for type_spec in schema.types.values():
+        for field_spec in type_spec.fields.values():
+            for name in names_in(parse_annotation(field_spec.annotation)):
+                if "<locals>" in name.name:
+                    raise SchemaError(
+                        f"{type_spec.name}.{field_spec.name} uses {name.name!r}, "
+                        "which is defined inside a function and cannot be imported"
+                    )
+                if name.module:
+                    modules.add(name.module)
+    return modules
+
+
 def build_types(schema: Schema, *, style: str = "dataclass", module_name: str = "pygration.generated") -> dict[str, type[Any]]:
     """Build runtime classes by executing rendered source in-memory."""
 
@@ -190,15 +218,7 @@ def build_types(schema: Schema, *, style: str = "dataclass", module_name: str = 
 def render_annotation(annotation: Any) -> str:
     """Render an annotation in a way that is friendly to code generation."""
 
-    if isinstance(annotation, str):
-        return annotation
-    if annotation is Any:
-        return "Any"
-    module = getattr(annotation, "__module__", "")
-    name = getattr(annotation, "__qualname__", None)
-    if module == "builtins" and name:
-        return name
-    return repr(annotation).replace("typing.", "")
+    return annotation if isinstance(annotation, str) else render_expr(parse_annotation(annotation))
 
 
 def is_generated_dataclass(candidate: type[Any]) -> bool:
