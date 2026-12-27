@@ -1,16 +1,16 @@
-from pygration import Migration, SchemaEditor, Snapshot
+from pygration import Migration, MigrationEditor, Snapshot
+
+
+def number_nodes(snapshot: Snapshot) -> None:
+    for index, node in enumerate(snapshot.walk(), start=1):
+        node.fields["node_id"] = index
 
 
 class Migration(Migration):
     revision = "003"
     description = "add node ids"
 
-    def apply(self, editor: SchemaEditor) -> None:
-        editor.add_field("Leaf", "node_id", "int", default=0)
-        editor.add_field("Branch", "node_id", "int", default=0)
-
-    def migrate_snapshot(self, snapshot: Snapshot) -> Snapshot:
-        migrated = snapshot.copy()
-        for index, node in enumerate(migrated.walk(), start=1):
-            node.fields.setdefault("node_id", index)
-        return migrated
+    def migrate(self, m: MigrationEditor) -> None:
+        m.add_field("Leaf", "node_id", "int", default=0)
+        m.add_field("Branch", "node_id", "int", default=0)
+        m.map_snapshot(number_nodes)

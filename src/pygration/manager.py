@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pygration.codegen import build_types, render_module
 from pygration.migration import Migration
 from pygration.model import Snapshot
-from pygration.schema import Schema, SchemaEditor
+from pygration.schema import Schema
 
 
 class VersionError(ValueError):
@@ -36,9 +36,8 @@ class MigrationManager:
 
         target_version = self._resolve_version(version)
         schema = self.base_schema.copy()
-        editor = SchemaEditor(schema)
         for migration in self.migrations[:target_version]:
-            migration.apply(editor)
+            migration.run(schema)
         return schema
 
     def migrate_snapshot(self, snapshot: Snapshot, *, to_version: int | None = None, validate: bool = True) -> Snapshot:
@@ -61,9 +60,7 @@ class MigrationManager:
             schema.validate(current, context=f"Snapshot does not match version {current.version}:")
         for index in range(current.version, target_version):
             migration = self.migrations[index]
-            migration.apply(SchemaEditor(schema))
-            migrated = migration.migrate_snapshot(current)
-            current = migrated.copy() if migrated is not current else migrated
+            current = migration.run(schema, current)
             current.version = index + 1
             if validate:
                 schema.validate(current, context=f"Migration {migration.revision!r} produced invalid data:")

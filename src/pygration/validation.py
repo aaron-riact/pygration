@@ -9,7 +9,7 @@ from pygration.model import Node, Reference, Snapshot, iter_references
 from pygration.typeexpr import ELLIPSIS, Generic, Literal, Name, TypeExpr, Union, parse_annotation, render_expr
 
 if TYPE_CHECKING:
-    from pygration.schema import Schema
+    from pygration.spec import Schema
 
 
 # int is accepted for float, as in Python's own typing rules.

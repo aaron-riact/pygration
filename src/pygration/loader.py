@@ -86,18 +86,13 @@ def _extract_migration(module: ModuleType, file_path: Path) -> Migration:
 def _render_stub(number: int, slug: str) -> str:
     revision = f"{number:03d}"
     title = slug.replace("_", " ")
-    return f'''from pygration import Migration, SchemaEditor, Snapshot
+    return f'''from pygration import Migration, MigrationEditor
 
 
 class Migration(Migration):
     revision = "{revision}"
     description = "{title}"
 
-    def apply(self, editor: SchemaEditor) -> None:
-        """Mutate the generated schema for this revision."""
-
-    def migrate_snapshot(self, snapshot: Snapshot) -> Snapshot:
-        """Upgrade normalized object data for this revision."""
-
-        return snapshot
+    def migrate(self, m: MigrationEditor) -> None:
+        """Change the schema and the data for this revision."""
 '''

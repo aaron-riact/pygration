@@ -6,7 +6,7 @@ from pygration.loader import load_migrations, scaffold_migration
 from pygration.manager import MigrationManager
 from pygration.migration import Migration
 from pygration.model import Node, Reference, Snapshot
-from pygration.schema import MISSING, FieldSpec, Schema, SchemaEditor, TypeSpec
+from pygration.schema import MISSING, FieldSpec, MigrationEditor, Schema, SchemaEditor, SchemaError, TypeSpec
 from pygration.validation import ValidationError
 
 __all__ = [
@@ -14,11 +14,13 @@ __all__ = [
 	"FieldSpec",
 	"MISSING",
 	"Migration",
+	"MigrationEditor",
 	"MigrationManager",
 	"Node",
 	"Reference",
 	"Schema",
 	"SchemaEditor",
+	"SchemaError",
 	"Snapshot",
 	"TypeSpec",
 	"ValidationError",

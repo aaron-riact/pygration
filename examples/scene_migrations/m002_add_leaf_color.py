@@ -1,16 +1,14 @@
-from pygration import Migration, SchemaEditor, Snapshot
+from pygration import Migration, MigrationEditor, Node
+
+
+def mark_as_legacy(leaf: Node) -> None:
+    leaf.fields["color"] = "legacy-red"
 
 
 class Migration(Migration):
     revision = "002"
     description = "add leaf colors"
 
-    def apply(self, editor: SchemaEditor) -> None:
-        editor.add_field("Leaf", "color", "str", default="white")
-
-    def migrate_snapshot(self, snapshot: Snapshot) -> Snapshot:
-        migrated = snapshot.copy()
-        for node in migrated.walk():
-            if node.type_name == "Leaf":
-                node.fields.setdefault("color", "legacy-red")
-        return migrated
+    def migrate(self, m: MigrationEditor) -> None:
+        m.add_field("Leaf", "color", "str", default="white")
+        m.map_nodes("Leaf", mark_as_legacy)
